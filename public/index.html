@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Habitat · 我的房间</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#room" aria-label="Habitat 首页"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Habitat</a>
+    <nav id="nav" aria-label="空间导航"></nav>
+    <div class="top-actions"><button data-go="settings" class="plain settings-link">设置 <span aria-hidden="true">↗</span></button></div>
+  </header>
+  <div class="layout">
+    <main id="main" tabindex="-1" aria-live="off"><p>正在打开房间…</p></main>
+  </div>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

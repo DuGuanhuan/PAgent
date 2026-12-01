@@ -1,0 +1,122 @@
+{
+  "scope": "README 当前声明的 Habitat Demo 用户流程；false 表示尚未完成本轮全部验收，不等于功能未实现",
+  "features": [
+    {
+      "id": "room-layout",
+      "priority": 1,
+      "category": "functional",
+      "description": "房间布局编辑与持久化",
+      "steps": [
+        "打开房间，确认 Three.js 场景正常且无控制台错误",
+        "布置房间，拖动家具并用方向键移动，切换主题和昼夜灯光",
+        "隐藏一项家具并保存，刷新后验证布局和主题保留，隐藏家具仍能通过导航访问"
+      ],
+      "passes": false,
+      "verification": null
+    },
+    {
+      "id": "asset-collections",
+      "priority": 1,
+      "category": "functional",
+      "description": "书籍和唱片收藏可维护",
+      "steps": [
+        "分别新增一本书和一张唱片，编辑评分、分类与状态",
+        "刷新后核对字段；验证书脊展示与唱片抽取、翻面、唱机展示",
+        "删除临时收藏，确认列表及相关引用正确更新"
+      ],
+      "passes": false,
+      "verification": null
+    },
+    {
+      "id": "proposal-confirmation",
+      "priority": 1,
+      "category": "functional",
+      "description": "Agent 收藏提议经用户确认才写入",
+      "steps": [
+        "在工作台请求收藏一本书，确认收藏列表尚未写入",
+        "在信箱编辑草稿后接受，确认仅写入一次且字段正确",
+        "再建一个草稿并拒绝，确认未写入；重复处理已接受请求不应再次写入"
+      ],
+      "passes": false,
+      "verification": null
+    },
+    {
+      "id": "grounded-chat",
+      "priority": 1,
+      "category": "functional",
+      "description": "回答和追问引用有效个人记录",
+      "steps": [
+        "添加一项收藏，在工作台询问相关问题",
+        "检查回答中的记录引用可访问，追问它的作者是谁",
+        "删除该收藏再追问，确认不会继续引用已删除记录"
+      ],
+      "passes": false,
+      "verification": null
+    },
+    {
+      "id": "mind-lifecycle",
+      "priority": 2,
+      "category": "functional",
+      "description": "偏好推断及认知确认修正删除",
+      "steps": [
+        "给两项同类型同分类收藏评分至少四星，检查镜子的待确认偏好",
+        "确认并修正偏好，询问你对我有什么了解并核对引用",
+        "删除认知，核对后续回答和历史引用不再暴露已删除内容"
+      ],
+      "passes": false,
+      "verification": null
+    },
+    {
+      "id": "scheduled-tasks",
+      "priority": 1,
+      "category": "functional",
+      "description": "计划任务在网页关闭和服务重启后继续执行",
+      "steps": [
+        "创建已授权的单次收藏回顾任务，设置稍后的执行时间",
+        "关闭页面并重启服务，超过执行时间后重新打开",
+        "检查任务完成、信箱结果及执行记录；验证重复任务暂停、恢复、取消"
+      ],
+      "passes": false,
+      "verification": null
+    },
+    {
+      "id": "proactive-goals",
+      "priority": 2,
+      "category": "functional",
+      "description": "主动建议依据目标和待消费收藏生成",
+      "steps": [
+        "添加阅读目标和待读收藏，在设置启用主动建议",
+        "等待检查周期，确认信箱建议引用目标和收藏",
+        "检查同一目标和收藏不重复建议，关闭主动建议后不再新增"
+      ],
+      "passes": false,
+      "verification": null
+    },
+    {
+      "id": "export-data",
+      "priority": 2,
+      "category": "functional",
+      "description": "导出包含资产认知布局且不包含密钥",
+      "steps": [
+        "创建临时资产、认知和布局变更",
+        "在设置导出 JSON，核对记录与布局完整",
+        "确认导出不包含模型 API 密钥"
+      ],
+      "passes": false,
+      "verification": null
+    },
+    {
+      "id": "external-services",
+      "priority": 3,
+      "category": "functional",
+      "description": "公开目录与模型接入及失败降级",
+      "steps": [
+        "按名称查询书籍和唱片公开资料，核对结果并选择写入",
+        "配置模型并测试连接，确认工作台回答有个人记录引用",
+        "模拟模型连接失败，确认界面说明失败并提供本地回答，未配置时也可使用"
+      ],
+      "passes": false,
+      "verification": null
+    }
+  ]
+}
