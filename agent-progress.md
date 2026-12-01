@@ -28,3 +28,9 @@
 - 沿用 .gitignore：排除 .env 及其变体、data/、node_modules/ 和浏览器临时产物；未配置远程仓库。
 - 验证：npm run check 和 npm run smoke 均通过。此次未修改 UI，功能验收状态保持不变。
 - 后续：通过 git status 和 git log 恢复工作状态，按独立工作单元记录提交。
+
+## 2026-12-01 · 创建 GitHub 远端仓库
+
+- 根据用户指令创建私有仓库 https://github.com/DuGuanhuan/PAgent，配置 origin，推送 main 并建立上游跟踪。
+- npm run check 和 npm run smoke 均通过；功能验收状态不变。
+- 本地密钥、数据库和依赖仍由 .gitignore 排除。后续使用 git push 同步提交。
