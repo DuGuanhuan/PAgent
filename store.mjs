@@ -13,6 +13,7 @@ export const now = () => new Date().toISOString();
 export const home = [
   { key: 'books', x: 24, y: 53, visible: true },
   { key: 'records', x: 71, y: 52, visible: true },
+  { key: 'films', x: 49, y: 54, visible: true },
   { key: 'mind', x: 50, y: 35, visible: true },
   { key: 'inbox', x: 24, y: 79, visible: true },
   { key: 'desk', x: 69, y: 78, visible: true }
@@ -22,7 +23,11 @@ db.prepare('INSERT OR IGNORE INTO workspace VALUES (1, ?)').run(JSON.stringify({
   settings: { proactive: false, interval: 60 }, proactive: { next: null, seen: [] }
 }));
 export function read() {
-  return JSON.parse(db.prepare('SELECT json FROM workspace WHERE id=1').get().json);
+  const state = JSON.parse(db.prepare('SELECT json FROM workspace WHERE id=1').get().json);
+  for (const item of home) {
+    if (!state.room.furniture.some(entry => entry.key === item.key)) state.room.furniture.push({ ...item });
+  }
+  return state;
 }
 export function change(update) {
   db.exec('BEGIN IMMEDIATE');

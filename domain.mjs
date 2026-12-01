@@ -1,4 +1,5 @@
 import { id, now } from './store.mjs';
+import { normalizeNote, normalizeTitle } from './normalize.mjs';
 
 export function requireThat(condition, message) {
   if (!condition) throw Object.assign(new Error(message), { status: 400 });
@@ -10,11 +11,14 @@ export const assetEvidence = (asset) => ({ type: 'asset', id: asset.id, label: a
 export const mindEvidence = (item) => ({ type: 'mind', id: item.id, label: item.text });
 export const bookStatuses = ['待读', '在读', '已读', '搁置'];
 export const recordStatuses = ['待听', '在听', '已听'];
+export const assetStatuses = { book: bookStatuses, record: recordStatuses, film: ['想看', '在看', '已看'] };
 export const relationships = ['收藏', '拥有', '喜欢', '想要', '创作'];
 
 export function notify(state, title, body, evidence = [], proposal = null) {
-  state.inbox.unshift({ id: id(), title, body, evidence, proposal, createdAt: now(), readAt: null,
-    status: proposal ? 'pending' : 'info' });
+  const item = { id: id(), title, body, evidence, proposal, createdAt: now(), readAt: null,
+    status: proposal ? 'pending' : 'info' };
+  state.inbox.unshift(item);
+  return item;
 }
 
 export function infer(state, asset) {
@@ -34,7 +38,7 @@ export function infer(state, asset) {
     }
     return;
   }
-  const text = '你可能喜欢' + category + '类' + (asset.type === 'book' ? '书籍' : '唱片');
+  const text = '你可能喜欢' + category + '类' + (asset.type === 'book' ? '书籍' : asset.type === 'film' ? '电影' : '唱片');
   state.mind.unshift({
     id: id(), key, text, category: '偏好', kind: '推断', status: 'pending',
     evidence: related.map(assetEvidence), createdAt: now(), updatedAt: now(), history: []
@@ -81,16 +85,16 @@ export function saveMind(state, body) {
 }
 
 export function saveAsset(state, body, source = '手动录入') {
-  const title = clean(body.title);
+  const title = normalizeTitle(clean(body.title));
   const creator = clean(body.creator);
-  requireThat(title && ['book', 'record'].includes(body.type), '请选择资产类型并填写名称');
+  requireThat(title && ['book', 'record', 'film'].includes(body.type), '请选择资产类型并填写名称');
   const old = body.id ? state.assets.find(asset => asset.id === body.id) : null;
   requireThat(!body.id || old, '这项收藏已不存在');
   requireThat(!old || old.type === body.type, '已有收藏的类型不能修改');
   requireThat(!state.assets.some(asset => asset.id !== body.id && asset.type === body.type &&
-    asset.title.toLowerCase() === title.toLowerCase() &&
+    normalizeTitle(asset.title).toLowerCase() === title.toLowerCase() &&
     (!asset.creator || !creator || asset.creator.toLowerCase() === creator.toLowerCase())), '收藏中已有同名条目');
-  const statuses = body.type === 'book' ? bookStatuses : recordStatuses;
+  const statuses = assetStatuses[body.type];
   const cover = clean(body.cover, 1000);
   requireThat(!cover || /^https:\/\//i.test(cover), '封面需要使用 HTTPS 地址');
   const rating = Number(body.rating || 0);
@@ -101,8 +105,9 @@ export function saveAsset(state, body, source = '手动录入') {
     id: old?.id || id(), type: body.type, title, creator, cover, category: clean(body.category),
     status: statuses.includes(body.status) ? body.status : statuses[0],
     relationship: relationships.includes(body.relationship) ? body.relationship : '收藏',
-    rating, pages, note: clean(body.note, 4000), source: old?.source || source, metadataSource: clean(body.metadataSource),
-    visibility: 'private', createdAt: old?.createdAt || now(), updatedAt: now()
+    rating, pages, note: clean(normalizeNote(body.note), 4000), source: old?.source || source, metadataSource: clean(body.metadataSource),
+    visibility: 'private', createdAt: old?.createdAt || now(), updatedAt: now(),
+    ...(old?.douban ? { douban: old.douban } : {})
   };
   if (old) state.assets.splice(state.assets.indexOf(old), 1, asset);
   else state.assets.unshift(asset);
@@ -121,6 +126,7 @@ export function saveAsset(state, body, source = '手动录入') {
 
 export function deleteAsset(state, assetId) {
   state.assets = state.assets.filter(asset => asset.id !== assetId);
+  if (state.bookshelf) state.bookshelf = state.bookshelf.filter(book => book.id !== assetId);
   for (const item of activeMind(state)) {
     if (!item.evidence.some(source => source.type === 'asset' && source.id === assetId)) continue;
     item.history.push(snapshot(item));
@@ -130,17 +136,22 @@ export function deleteAsset(state, assetId) {
   }
 }
 
-export function candidate(message) {
+export function candidate(message, typeHint) {
   const requestingWrite = /^(?:请|能否|能不能|可以|麻烦)?\s*(?:帮我|替我|给我)?\s*(?:收藏|添加|加入|更新|修改|收录|记下)/.test(message);
   if (!requestingWrite && /[？?]|(?:吗|么|呢)[。！!\s]*$/.test(message)) return null;
-  const match = message.match(/(?:收藏|添加|加入|更新|修改|收录|记下|读完|读过|听完|听过)(?:一本|一张|这本|这张)?\s*(书|唱片|专辑)?\s*[《「“"]([^》」”"]+)[》」”"]/);
-  if (!match) return null;
-  const type = /唱片|专辑|听完|听过/.test(match[0]) ? 'record' : 'book';
-  const creator = message.match(/(?:作者|音乐人|歌手)[：:\s]+([^，。；\n]+)/)?.[1];
+  const match = message.match(/(?:收藏|添加|加入|更新|修改|收录|记下|读完|读过|听完|听过|看完电影|看过电影)(?:一部|一本|一张|这本|这张)?\s*(书|唱片|专辑|电影)?\s*[《「“"]([^》」”"]+)[》」”"]/);
+  if (!match) {
+    const simple = message.match(/^(?:请|麻烦)?\s*(?:帮我|给我)?\s*(?:收藏|添加|收录)(?:一部|一本|一张)?\s*(书籍?|电影|唱片|专辑)\s*([^，。！？?\n]+)[。！!]?$/);
+    if (!simple) return null;
+    const type = { 书: 'book', 书籍: 'book', 电影: 'film', 唱片: 'record', 专辑: 'record' }[simple[1]];
+    return { type: typeHint || type, title: clean(simple[2]) };
+  }
+  const type = typeHint || (/电影/.test(match[0].split(/[《「“"]/)[0]) ? 'film' : /唱片|专辑|听完|听过/.test(match[0]) ? 'record' : 'book');
+  const creator = message.match(/(?:作者|导演|音乐人|歌手)[：:\s]+([^，。；\n]+)/)?.[1];
   const category = message.match(/(?:分类|类别)[：:\s]+([^，。；\n]+)/)?.[1];
   const rating = message.match(/(?:评分[：:\s]*|给)([1-5])\s*(?:星|分)?/)?.[1];
   const note = message.match(/(?:笔记|评价)[：:\s]+([\s\S]+)/)?.[1];
-  const status = /读完|读过|已读/.test(message) ? '已读' : /听完|听过|已听/.test(message) ? '已听' : undefined;
+  const status = type === 'film' && /看完|看过|已看/.test(message) ? '已看' : /读完|读过|已读/.test(message) ? '已读' : /听完|听过|已听/.test(message) ? '已听' : undefined;
   return { type, title: clean(match[2]), creator: clean(creator), category: clean(category), rating, status, note: clean(note, 4000) };
 }
 
@@ -154,7 +165,7 @@ function assetSummary(asset) {
 }
 
 function followupAnswer(state, message) {
-  if (!/^(?:那|那么|然后)?[，,\s]*(?:[它他她]|这本|那本|这张|那张)|^(?:作者|音乐人|歌手|读完了吗|听完了吗|给了几分|评了几星|有笔记吗)/.test(message)) return null;
+  if (!/^(?:那|那么|然后)?[，,\s]*(?:[它他她]|这本|那本|这张|那张)|^(?:作者|导演|音乐人|歌手|读完了吗|听完了吗|给了几分|评了几星|有笔记吗)/.test(message)) return null;
   const previous = state.chat.findLast(entry => entry.role === 'agent');
   const assets = (previous?.evidence || []).filter(source => source.type === 'asset')
     .map(source => state.assets.find(asset => asset.id === source.id));
@@ -182,7 +193,7 @@ export function answer(state, message) {
   const named = state.assets.filter(asset => message.toLowerCase().includes(asset.title.toLowerCase()));
   const quoted = [...message.matchAll(/《([^》]+)》/g)].map(match => match[1].trim().toLowerCase());
   const exact = quoted.length ? state.assets.filter(asset => quoted.includes(asset.title.toLowerCase())) : named;
-  const personal = /收藏|藏书|书架|唱片架|我(?:的|有没有|读过|看过|在读|听过|在听|喜欢|想读|想听)|关于我|对我|你了解我|我的偏好|我的目标/.test(message);
+  const personal = /收藏|藏书|书架|电影墙|电影|唱片架|我(?:的|有没有|读过|看过|在读|听过|在听|喜欢|想读|想听)|关于我|对我|你了解我|我的偏好|我的目标/.test(message);
   if (quoted.length && !exact.length && personal) {
     return { text: '没有在你的收藏里找到你提到的条目。', evidence: [], personal: true };
   }
@@ -196,7 +207,7 @@ export function answer(state, message) {
   const mind = activeMind(state).sort((a, b) => score(b.text) - score(a.text));
   const facts = mind.filter(item => item.status !== 'pending' && (mindQuestion || (personal && score(item.text) > 0))).slice(0, 4);
   const guesses = mindQuestion ? mind.filter(item => item.status === 'pending').slice(0, 2) : [];
-  const type = /唱片|专辑|音乐|听/.test(message) ? 'record' : /书|阅读|作者/.test(message) ? 'book' : null;
+  const type = /电影|影片|导演/.test(message) ? 'film' : /唱片|专辑|音乐|听/.test(message) ? 'record' : /书|阅读|作者/.test(message) ? 'book' : null;
   const assets = state.assets.filter(asset => !type || type === asset.type);
   const relevant = assets.map(asset => ({ asset, score: score([asset.title, asset.creator, asset.category, asset.note].join(' ')) }))
     .sort((a, b) => b.score - a.score);

@@ -24,4 +24,21 @@ for (const feature of features) {
       `${feature.id} 通过时必须有验收证据`);
   }
 }
-console.log(`语法和 ${features.length} 条验收契约检查通过`);
+const { normalizeNote, normalizeTitle, noteDate } = await import('../normalize.mjs');
+assert.equal(normalizeTitle('重写旧京\n\n\n    \n       : 民国北京书写中的历史与记忆'), '重写旧京：民国北京书写中的历史与记忆');
+assert.equal(normalizeTitle('  三体\n\n\n    \n       : “地球往事”三部曲之一  '), '三体：“地球往事”三部曲之一');
+assert.equal(normalizeTitle('书名\n\n\n    \n       : '), '书名');
+assert.equal(normalizeTitle('Line one\r\nline two'), 'Line one line two');
+assert.equal(normalizeTitle('Sapiens: A Brief History'), 'Sapiens: A Brief History');
+assert.equal(normalizeTitle(null), '');
+assert.equal(normalizeTitle(undefined), '');
+const dirtyNote = '2023-08-07\n      读过\n\n    \n\n      \n  \n\n\n\n\n        \n  \n      要辨清什么在你生活中才是最重要的。\n      \n  \n\n  \n\n\n        \n    \n        \n          修改\n        \n         \n      \n        删除';
+assert.equal(normalizeNote(dirtyNote), '要辨清什么在你生活中才是最重要的。');
+assert.equal(normalizeNote('2024-01-01\n读过\n\n修改\n删除'), '');
+assert.equal(normalizeNote('很好的一本书\n\n值得再读'), '很好的一本书\n值得再读');
+assert.equal(normalizeNote('标签: 社会学\n太浅了一点\n\n作为入门还是不错的'), '太浅了一点\n作为入门还是不错的');
+assert.equal(normalizeNote('标签: 成长'), '');
+assert.equal(normalizeNote(null), '');
+assert.equal(noteDate(dirtyNote), '2023-08-07');
+assert.equal(noteDate('没有日期'), '');
+console.log(`语法、归一化和 ${features.length} 条验收契约检查通过`);

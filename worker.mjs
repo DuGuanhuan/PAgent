@@ -1,3 +1,5 @@
+import { runDoubanImport } from './douban-sync.mjs';
+import { fillDoubanArtwork } from './douban-import.mjs';
 import { read, change, id, now } from './store.mjs';
 import { activeMind, assetEvidence, assetTitle, mindEvidence, notify } from './domain.mjs';
 
@@ -74,8 +76,21 @@ function tick() {
 }
 
 console.log('Habitat worker started');
+let fillingArtwork = false;
+let importingDouban = false;
 const run = () => {
   try { tick(); } catch (error) { console.error('Habitat worker:', error.message); }
+  if (!importingDouban) {
+    importingDouban = true;
+    runDoubanImport()
+      .catch(error => console.error('Habitat Douban import:', error.message))
+      .finally(() => { importingDouban = false; });
+  }
+  if (fillingArtwork) return;
+  fillingArtwork = true;
+  fillDoubanArtwork()
+    .catch(error => console.error('Habitat cover lookup:', error.message))
+    .finally(() => { fillingArtwork = false; });
 };
 run();
 setInterval(run, 1000);

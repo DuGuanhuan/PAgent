@@ -8,6 +8,7 @@ const palette = {
 const anchors = {
   books:  { saved: [24,53], xyz: [-3.78,0,-1.37], height: 2.3 },
   records:{ saved: [71,52], xyz: [2.59,0,-2.54], height: 1.42 },
+  films:  { saved: [49,54], xyz: [.05,0,-2.92], height: 1.13 },
   mind:   { saved: [50,35], xyz: [-.42,0,-3.38], height: 2.46 },
   inbox:  { saved: [24,79], xyz: [-3.32,0,2.18], height: 1.01 },
   desk:   { saved: [69,78], xyz: [2.70,0,1.23], height: 1.40 }
@@ -241,6 +242,18 @@ class Room {
     }
     this.plant(this.scene,4.34,.04,-2.83,.95);
 
+    const television = this.group('films');
+    this.box(television,1.21,.34,.62,0,.34,0,walnut);
+    for (const x of [-.45,.45]) this.box(television,.12,.18,.46,x,.10,0,darkWood);
+    this.box(television,1.05,.59,.49,0,.80,0,0x584338);
+    this.tvScreen = new T.MeshStandardMaterial({color:0x646e65,emissive:0x749484,emissiveIntensity:.16,roughness:.4});
+    this.box(television,.74,.44,.032,-.09,.81,.254,this.tvScreen);
+    for (const y of [.74,.90]) {
+      const dial = this.cylinder(television,.046,.046,.034,.39,y,.257,0xb89c73);
+      dial.rotation.x = Math.PI/2;
+    }
+    this.box(television,.53,.042,.025,0,.34,.319,0x3d302a);
+
     const mirror=this.group('mind');
     const frame=new T.Mesh(new T.CircleGeometry(.65,56),this.material(0xac8053));
     frame.scale.y=1.28;frame.position.y=2.40;mirror.add(frame);
@@ -329,6 +342,7 @@ class Room {
     this.bulb.position.set(x,y+.43,z); parent.add(this.bulb);
   }
   fillCollections(assets) {
+    this.tvScreen.emissiveIntensity = assets.some(asset => asset.type === 'film') ? .86 : .16;
     const books = assets.filter(asset => asset.type === 'book').slice(0,21);
     const records = assets.filter(asset => asset.type === 'record').slice(0,12);
     const signature = JSON.stringify([...books, ...records].map(asset => [asset.id,asset.title,asset.category,asset.pages]));
@@ -386,7 +400,8 @@ class Room {
     const {clientWidth:w,clientHeight:h}=this.host;
     if(!w||!h) return;
     const aspect=w/h;
-    const height=Math.max(9.35,13.1/aspect);
+    const widthWithMargin = w < 600 ? 14.7 : 13.1;
+    const height=Math.max(9.35,widthWithMargin/aspect);
     this.camera.left=-height*aspect/2;this.camera.right=height*aspect/2;
     this.camera.top=height/2;this.camera.bottom=-height/2;
     this.camera.updateProjectionMatrix();

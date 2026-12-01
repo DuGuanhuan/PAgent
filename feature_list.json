@@ -11,8 +11,12 @@
         "布置房间，拖动家具并用方向键移动，切换主题和昼夜灯光",
         "隐藏一项家具并保存，刷新后验证布局和主题保留，隐藏家具仍能通过导航访问"
       ],
-      "passes": false,
-      "verification": null
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "Chrome Playwright + 临时 SQLite",
+        "evidence": "在 1440px Chrome 检查 Three.js 场景和控制台，拖动新增电视柜后用方向键移动，换暖砂主题和夜间灯光，隐藏镜子并保存。刷新核对坐标、主题及隐藏状态，通过导航打开镜子。"
+      }
     },
     {
       "id": "asset-collections",
@@ -24,8 +28,29 @@
         "刷新后核对字段；验证书脊展示与唱片抽取、翻面、唱机展示",
         "删除临时收藏，确认列表及相关引用正确更新"
       ],
-      "passes": false,
-      "verification": null
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "Chrome Playwright + 临时 SQLite",
+        "evidence": "从 3D 房间分别进入书架和唱片架，创建收藏，翻开书、翻唱片、放上并收回唱机，编辑分类、评分、状态并刷新核对。在 Chrome 打开同类收藏的引用、删除目标并确认条目和引用均消失。"
+      }
+    },
+    {
+      "id": "bookshelf-arrangement",
+      "priority": 1,
+      "category": "functional",
+      "description": "分层陈列书籍并保存摆放位置和朝向",
+      "steps": [
+        "从房间进入书架，核对已有藏书分层呈现，仍可查找和打开笔记",
+        "进入摆放模式，用鼠标跨层拖动、方向键移动和切换封面朝向，尝试放到占用位置时保留原位置",
+        "刷新并重启服务后核对位置和朝向，在窄屏用触控拖动和点选空位移动书籍"
+      ],
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "桌面和 390px 触屏 Chrome Playwright + 临时 SQLite",
+        "evidence": "从三维房间进入书架，验证空架收藏入口、搜索与翻开笔记。鼠标跨层拖放、方向键移动、切换面陈及拒绝重叠均通过。刷新和重启保留位置与朝向，移动端验证点选空位和触控拖动，无页面脚本异常。另检查本机正常服务加载现有 224 本书。"
+      }
     },
     {
       "id": "proposal-confirmation",
@@ -36,6 +61,90 @@
         "在工作台请求收藏一本书，确认收藏列表尚未写入",
         "在信箱编辑草稿后接受，确认仅写入一次且字段正确",
         "再建一个草稿并拒绝，确认未写入；重复处理已接受请求不应再次写入"
+      ],
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "Chrome Playwright + 临时 SQLite + 受控模型与目录",
+        "evidence": "从工作台用自然语言请求收藏书籍，创建草稿后收藏为空。在信箱修改分类并确认，核对一次写入与保留字段。拒绝新草稿后无新增收藏，再次接受已处理草稿返回 400。"
+      }
+    },
+    {
+      "id": "ai-collection-artwork",
+      "priority": 1,
+      "category": "functional",
+      "description": "通过一句话收藏书籍、唱片和电影并自动补齐封面",
+      "steps": [
+        "从三类收藏各发起一句话请求，确认默认新增入口只显示一个输入框",
+        "等待公开目录返回，检查封面预览和确认前未写入状态，确认后刷新并查看架上的真实封面",
+        "用受控目录返回同名作品及目录连接失败结果，检查可以选封面或保存无封面草稿"
+      ],
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "Chrome Playwright + 临时 SQLite + 真实公开目录；边界场景使用受控目录和模型",
+        "evidence": "390px Chrome 从书架、唱片架和电视柜提交 Dune、Kind of Blue、星际穿越，确认前无资产，预览及保存刷新后的架面加载真实图片。验证同名选择第二张封面、目录连接失败后拒绝及保留无封面条目。"
+      }
+    },
+    {
+      "id": "douban-file-import",
+      "priority": 1,
+      "category": "functional",
+      "description": "从用户选择的豆瓣书影音记录明细预览并批量导入",
+      "steps": [
+        "选择包含书影音的 JSON 和 CSV，预览数量、标记、评分及短评；关闭预览不写入",
+        "确认后核对状态、日期、短评和链接，同一文件再次导入会跳过已有收藏",
+        "重启后核对收藏与封面，确认只有账号信息的文件显示明确提示"
+      ],
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "390px Chrome Playwright + 临时 SQLite + 真实封面目录",
+        "evidence": "以已核对的第三方导出结构构造 Archive JSON 与 CLI BOM CSV，验证取消、确认、带引号换行短评、重复跳过、账号摘要拒绝与原始包字段未持久化。重启后在三类收藏架加载真实图片。"
+      }
+    },
+    {
+      "id": "douban-chat-import",
+      "priority": 1,
+      "category": "functional",
+      "description": "工作台一句话触发豆瓣书影音自动导入",
+      "steps": [
+        "从工作台发出明确导入指令，后台启动任务；咨询或否定语句不启动",
+        "受控浏览器初次登录后自动继续，读取三类九个标记列表并翻页，核对记录和信箱回执",
+        "重复运行去重，取消或列表访问失败时不写入部分记录，正常 worker 自动补封面"
+      ],
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "Chrome Playwright + 受控豆瓣页面 + 临时 SQLite + 标准后台进程和真实封面目录",
+        "evidence": "390px 工作台验证自然语言、首次登录等待恢复、九列表及翻页、重复归并、取消及 403 后不写入；用标准 worker 自动消费三类导入并补齐真实封面。"
+      }
+    },
+    {
+      "id": "douban-import-experience",
+      "priority": 1,
+      "category": "functional",
+      "description": "通过可见的 AI 导入口跟踪豆瓣读取、入库和封面进度",
+      "steps": [
+        "从工作台按钮发出 AI 指令，从设置进入同一入口",
+        "在登录等待阶段重新显示豆瓣窗口，在读列表时继续写聊天草稿，核对进度并保留草稿与焦点",
+        "完成后按书影音展示数量及收藏架链接，核对异步封面进度；取消或失败后提供原范围重试"
+      ],
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "桌面与 390px Chrome、临时 SQLite 和受控账号页面；读取实际已完成批次",
+        "evidence": "验证按钮生成聊天指令、重新显示登录窗口、逐页读取仍可写草稿、已入库分类链接、真实封面进度、取消和重试。重启默认实例后核对旧批次 467 项的分类与封面总数，设置可跳转或打开文件导入。"
+      }
+    },
+    {
+      "id": "douban-live-account-import",
+      "priority": 1,
+      "category": "functional",
+      "description": "用真实豆瓣账号验证首次登录和书影音自动导入",
+      "steps": [
+        "从 Habitat 发起导入，在独立 Chrome 窗口登录真实豆瓣账号",
+        "核对三类列表的导入数量和字段，确认再次提交能复用登录态"
       ],
       "passes": false,
       "verification": null
@@ -117,6 +226,70 @@
       ],
       "passes": false,
       "verification": null
+    },
+    {
+      "id": "pi-public-research",
+      "priority": 1,
+      "category": "functional",
+      "description": "用 Pi 调研选定公开来源并回传 Markdown",
+      "steps": [
+        "在真实浏览器从工作台发起调研并关闭页面",
+        "验证真实 Pi 和 DeepSeek 使用所选来源完成，重新打开信箱下载带来源的 Markdown",
+        "运行中取消，确认未生成报告或信箱结果",
+        "终止调研进程，确认任务标记失败并显示错误"
+      ],
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "Chrome Playwright + 隔离数据库 + 真实 DeepSeek；取消与故障使用受控流式模型服务",
+        "evidence": "浏览器关闭后读取三家官网并成功出报告；信箱下载含三条来源；浏览器取消流式任务；杀死调研进程后显示中断且无信箱结果"
+      }
+    },
+    {
+      "id": "connector-management",
+      "priority": 1,
+      "category": "functional",
+      "description": "在工作台配置并验证第三方连接器",
+      "steps": [
+        "通过浏览器新增连接，查看待验证、验证失败和验证成功状态",
+        "与本地 MCP 服务完成握手并列出工具，不调用工具",
+        "重启后保留配置，断开后移除本机凭据，检查 API 和导出不会返回凭据"
+      ],
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "Chrome Playwright、临时 SQLite、受控 Notion 和 Google 上游、独立本地 Streamable HTTP MCP fixture",
+        "evidence": "演练错误凭据纠正、MCP 握手工具列表、Gmail 授权回调和刷新、重启、断开、390px、文件 0600 和导出检查"
+      }
+    },
+    {
+      "id": "connector-live-accounts",
+      "priority": 2,
+      "category": "functional",
+      "description": "通过真实 Notion 与 Gmail 账号验证连接",
+      "steps": [
+        "用真实 Notion 内部集成令牌验证并查看验证后的账号",
+        "用真实 Google OAuth 测试账号完成授权，刷新后再次测试 Gmail"
+      ],
+      "passes": false,
+      "verification": null
+    },
+    {
+      "id": "connector-quick-oauth",
+      "priority": 1,
+      "category": "functional",
+      "description": "从连接器目录直接跳转服务方授权，返回后显示连接结果",
+      "steps": [
+        "Notion 卡片直接打开服务方授权页，无需填写凭据",
+        "预配置 Google OAuth 客户端时，Gmail 卡片直接打开授权页；未配置时说明待启用状态",
+        "验证授权完成、取消、旧回调重放、刷新后状态以及凭据不会出现在页面接口"
+      ],
+      "passes": true,
+      "verification": {
+        "date": "2026-12-01",
+        "method": "Chrome + 临时数据库；实际 Notion 授权发起，回调和 Gmail 使用受控服务",
+        "evidence": "真实 Notion 返回 OAuth 授权地址；浏览器验证双服务直跳、回调后已连接、取消无记录、旧回调拒绝、刷新和凭据隔离"
+      }
     }
   ]
 }
