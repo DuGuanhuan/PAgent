@@ -1,6 +1,7 @@
 import { clean, requireThat, saveAsset } from './domain.mjs';
 import { change, read, now } from './store.mjs';
 import { findAssetArtwork } from './integrations.mjs';
+import { doubanCover, browserCover, subjectOf } from './douban-covers.mjs';
 
 export const maxImportBytes = 5 * 1024 * 1024;
 const maxRows = 5000;
@@ -173,12 +174,41 @@ export function commitDoubanImport(state, parsed) {
   return { imported: plan.additions.length, duplicates: plan.duplicates, ignored: plan.ignored, counts, assetIds };
 }
 
+const retryDelays = [60_000, 5 * 60_000];
+const rateLimitPause = 3 * 60_000;
+
+// The Douban subject is authoritative, so try it first: it needs no title matching.
+// The public catalog stays as the fallback for entries without a Douban link.
+async function lookupArtwork(asset) {
+  const subject = subjectOf(asset);
+  let retryable = false;
+  let rateLimited = false;
+  if (subject) {
+    try {
+      const cover = await doubanCover(subject, asset.title);
+      if (cover) return { cover, source:subject.url };
+    } catch (error) {
+      rateLimited = Boolean(error.rateLimited);
+      retryable = Boolean(error.retry);
+    }
+    // The subject page still exposes og:image when the JSON APIs are limited.
+    const cover = await browserCover(subject);
+    if (cover) return { cover, source:subject.url, browser:true };
+  }
+  if (rateLimited) return { retryable:true, rateLimited:true, browser:true };
+  const catalog = await findAssetArtwork(asset);
+  if (catalog.artwork?.cover) return { cover:catalog.artwork.cover, source:catalog.artwork.source || asset.metadataSource };
+  return { retryable:retryable || Boolean(catalog.unavailable) };
+}
+
 export async function fillDoubanArtwork() {
   const time = Date.now();
   const snapshot = read();
+  if (snapshot.doubanArtworkPauseUntil > time) return;
   if (!snapshot.doubanArtwork?.some(job => job.nextAt <= time)) return;
   const claim = change(state => {
     const jobs = state.doubanArtwork;
+    if (state.doubanArtworkPauseUntil > time) return null;
     const index = jobs.findIndex(job => job.nextAt <= time);
     if (index < 0) return null;
     const job = jobs[index];
@@ -188,36 +218,52 @@ export async function fillDoubanArtwork() {
       return null;
     }
     // A lease allows the worker to resume after an interrupted search.
-    job.nextAt = time + 30_000;
-    return { asset, lease: job.nextAt };
+    job.nextAt = time + 45_000;
+    const { id, title, creator, updatedAt, metadataSource, source } = asset;
+    return { asset:{ id, title, creator, updatedAt, metadataSource, source }, lease:job.nextAt };
   });
   if (!claim) return;
-  const catalog = await findAssetArtwork(claim.asset);
+  const artwork = await lookupArtwork(claim.asset);
   change(state => {
     const jobs = state.doubanArtwork;
-    const index = jobs.findIndex(job => job.id === claim.asset.id && job.nextAt === claim.lease);
+    const index = jobs.findIndex(job => job.id === claim.asset.id);
     if (index < 0) return;
     const job = jobs[index];
     const asset = state.assets.find(item => item.id === job.id);
-    if (!asset || asset.cover) {
+    state.doubanArtworkMissing ||= [];
+    const drop = () => {
       jobs.splice(index, 1);
+      state.doubanArtworkMissing = state.doubanArtworkMissing.filter(id => id !== job.id);
+    };
+    if (!asset || asset.cover) return drop();
+    if (artwork.rateLimited) {
+      // Back off the whole queue instead of slowly failing every pending item.
+      job.nextAt = 0;
+      delete job.lastError;
+      state.doubanArtworkPauseUntil = Date.now() + rateLimitPause;
       return;
     }
-    if (asset.title !== claim.asset.title || asset.creator !== claim.asset.creator) {
+    if (asset.updatedAt !== claim.asset.updatedAt) {
       job.nextAt = 0;
       job.attempts = 0;
+      delete job.lastError;
       return;
     }
-    if (catalog.unavailable && job.attempts === 0) {
-      job.attempts++;
-      job.nextAt = Date.now() + 60_000;
-      return;
-    }
-    jobs.splice(index, 1);
-    if (catalog.artwork) {
-      asset.cover = catalog.artwork.cover;
-      asset.metadataSource = catalog.artwork.source || asset.metadataSource;
+    if (artwork.cover) {
+      asset.cover = artwork.cover;
+      if (artwork.source) asset.metadataSource = artwork.source;
       asset.updatedAt = now();
+      // Space out subject-page visits; Douban starts challenging rapid automated reads.
+      if (artwork.browser) state.doubanArtworkPauseUntil = Date.now() + 2_500;
+      return drop();
     }
+    if (artwork.retryable && job.attempts < retryDelays.length) {
+      job.nextAt = Date.now() + retryDelays[job.attempts];
+      job.attempts += 1;
+      job.lastError = '暂时没有查到封面';
+      return;
+    }
+    drop();
+    if (!state.doubanArtworkMissing.includes(job.id)) state.doubanArtworkMissing.push(job.id);
   });
 }

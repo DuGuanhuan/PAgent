@@ -4,10 +4,11 @@ import { readFile } from 'node:fs/promises';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { change, read, now, id, home } from './store.mjs';
-import { arrangeBooks, fitsOnShelf, lastBookRow } from './public/bookshelf.js';
+import { arrangeBooks, fitsOnShelf, insertBefore, lastBookRow } from './public/bookshelf.js';
 import { assetStatuses, clean, requireThat, saveAsset, saveMind, deleteAsset, candidate, notify, answer, assetEvidence } from './domain.mjs';
 
 import { commitDoubanImport, maxImportBytes, parseDoubanFile, planDoubanImport } from './douban-import.mjs';
+import { artworkSummary, loadCover, requeueDoubanArtwork } from './douban-covers.mjs';
 import { cancelDoubanImport, doubanImportIntent, queueDoubanImport, retryDoubanImport, showDoubanWindow } from './douban-sync.mjs';
 import { changeResearch, researchSources } from './research-jobs.mjs';
 import { extractAssetRequest, findAssetArtwork, generate, metadata, modelConfigured, testModel } from './integrations.mjs';
@@ -28,7 +29,8 @@ function legacyDoubanResult(state, job, result) {
 }
 
 function clientState() {
-  const { doubanArtwork, doubanImports, ...state } = read();
+  const raw = read();
+  const { doubanArtwork, doubanArtworkMissing, doubanImports, ...state } = raw;
   const research = (state.research || []).map(({ report, owner, leaseUntil, ...job }) => ({ ...job, hasReport:Boolean(report) }));
   const artwork = new Set((doubanArtwork || []).map(item => item.id));
   const assets = new Map(state.assets.map(asset => [asset.id, asset]));
@@ -43,7 +45,7 @@ function clientState() {
     }
     return { ...job, result:{ ...summary, covers } };
   });
-  return { ...state, research, doubanImports:imports, modelConfigured, researchConfigured, researchSources };
+  return { ...state, artwork: artworkSummary(raw), research, doubanImports:imports, modelConfigured, researchConfigured, researchSources };
 }
 const files = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'], '/room.js': ['room.js', 'text/javascript'],
   '/bookshelf.js': ['bookshelf.js', 'text/javascript'],
@@ -64,14 +66,20 @@ function room(state, body) {
   state.room = { theme: body.theme, furniture };
 }
 
-function moveBook(state, { id, row, slot, faceOut }) {
-  const books = arrangeBooks(state.assets, state.bookshelf);
+function moveBook(state, { id, row, slot, faceOut, beforeId }) {
+  let books = arrangeBooks(state.assets, state.bookshelf);
   const book = books.find(book => book.asset.id === id);
   requireThat(book, '这本书已不在收藏中');
   requireThat(Number.isInteger(row) && row >= 0 && row <= lastBookRow(books) &&
     Number.isInteger(slot) && typeof faceOut === 'boolean', '书架位置无效');
-  requireThat(fitsOnShelf(books, id, row, slot, faceOut), '这里空间不足，请换一个位置');
-  Object.assign(book, { row, slot, faceOut });
+  if (beforeId) {
+    const target = books.find(item => item.asset.id === beforeId);
+    requireThat(target && target.row === row && target.slot === slot && target !== book, '书架位置已变化，请重新选择');
+    books = insertBefore(books, id, beforeId);
+  } else {
+    requireThat(fitsOnShelf(books, id, row, slot, faceOut), '这里空间不足，请换一个位置');
+    Object.assign(book, { row, slot, faceOut });
+  }
   state.bookshelf = books.map(({ asset, row, slot, faceOut }) => ({ id: asset.id, row, slot, faceOut }));
 }
 
@@ -131,6 +139,18 @@ function inbox(state, body) {
 async function chat(body) {
   const message = clean(body.message, 3000);
   requireThat(message, '请输入消息');
+  if (body.researchId) {
+    const job = read().research?.find(item => item.id === body.researchId && item.status === 'completed' && item.report);
+    requireThat(job && modelConfigured, '请先打开已完成的报告，并确认模型已配置');
+    let reply;
+    try { reply = await generate(message, { researchTitle:job.title, report:job.report.slice(0,12000) }); }
+    catch { requireThat(false, '暂时无法回答这次追问，请稍后重试'); }
+    requireThat(reply, '模型没有返回回答，请稍后重试');
+    return change(state => {
+      state.chat.push({ role:'user', text:message, at:now(), researchId:job.id },
+        { role:'agent', text:reply, at:now(), researchId:job.id, mode:'model' });
+    });
+  }
   const type = body.collection;
   requireThat(type === undefined || Object.hasOwn(assetStatuses, type), '收藏类型无效');
   const doubanScopes = type ? null : doubanImportIntent(message);
@@ -216,6 +236,10 @@ const actions = {
   '/api/douban/cancel': cancelDoubanImport,
   '/api/douban/retry': retryDoubanImport,
   '/api/douban/show': showDoubanWindow,
+  '/api/douban/artwork': (state, body) => {
+    requireThat(body.action === 'refill', '不支持的封面操作');
+    requeueDoubanArtwork(state);
+  },
   '/api/research': (state, body) => changeResearch(state, body, researchConfigured),
   '/api/room': room, '/api/bookshelf': moveBook,
   '/api/assets': (state, body) => body.action === 'delete' ? deleteAsset(state, body.id) : saveAsset(state, body),
@@ -246,8 +270,18 @@ async function getBody(req, limit = 100_000) {
   return data;
 }
 
+// Off by default. `HABITAT_LAN=1` lets a phone on the same network open the room.
+const lanAccess = process.env.HABITAT_LAN === '1';
+const localHosts = new Set(['127.0.0.1:' + port, 'localhost:' + port]);
+function allowedHost(host) {
+  if (localHosts.has(host)) return true;
+  if (!lanAccess) return false;
+  const name = String(host || '').replace(/:\d+$/, '');
+  return /^(?:10\.|127\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d+\.\d+$/.test(name);
+}
+
 const server = createServer(async (req, res) => {
-  if (!['127.0.0.1:' + port, 'localhost:' + port].includes(req.headers.host)) return json(res, 403, { error: '仅支持本机访问' });
+  if (!allowedHost(req.headers.host)) return json(res, 403, { error: '仅支持本机访问' });
   const requestOrigin = 'http://' + req.headers.host;
   const url = new URL(req.url, requestOrigin);
   const path = url.pathname;
@@ -262,6 +296,18 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && ['/api/state', '/api/export'].includes(path)) {
       if (path === '/api/export') res.setHeader('Content-Disposition', 'attachment; filename="habitat-export.json"');
       return json(res, 200, path === '/api/export' ? read() : clientState());
+    }
+    if (req.method === 'GET' && path === '/api/cover') {
+      const image = await loadCover(url.searchParams.get('src') || '');
+      if (!image) {
+        res.writeHead(404, { 'Content-Type':'text/plain; charset=utf-8', 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff' });
+        return res.end('no cover');
+      }
+      res.writeHead(200, {
+        'Content-Type':image.type, 'Content-Length':image.body.length, 'X-Content-Type-Options':'nosniff',
+        'Referrer-Policy':'no-referrer', 'Cache-Control':'public, max-age=31536000, immutable'
+      });
+      return res.end(image.body);
     }
     const reportMatch = /^\/api\/research\/([a-f0-9-]+)\/report$/.exec(path);
     if (req.method === 'GET' && reportMatch) {
@@ -283,7 +329,7 @@ const server = createServer(async (req, res) => {
       return res.end(content);
     }
     if (req.method === 'POST' && (Object.hasOwn(actions, path) || ['/api/chat', '/api/metadata', '/api/model/test', '/api/connectors', '/api/douban/import'].includes(path))) {
-      const allowed = [origin, 'http://localhost:' + port];
+      const allowed = [origin, requestOrigin, 'http://localhost:' + port];
       if ((req.headers.origin && !allowed.includes(req.headers.origin)) ||
         (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') ||
         !req.headers['content-type']?.startsWith('application/json')) return json(res, 403, { error: '请求来源无效' });
@@ -313,8 +359,8 @@ const server = createServer(async (req, res) => {
     return json(res, error.status || 500, { error: error.status ? error.message : '发生错误，请重试' });
   }
 });
-server.listen(port, '127.0.0.1', () => {
-  console.log('Habitat · ' + origin);
+server.listen(port, lanAccess ? '0.0.0.0' : '127.0.0.1', () => {
+  console.log('Habitat · ' + origin + (lanAccess ? ' · 局域网已开放' : ''));
   if (process.env.HABITAT_WEB_ONLY === '1') return;
 
   const workers = new Set();

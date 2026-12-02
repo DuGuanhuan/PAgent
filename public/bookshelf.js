@@ -33,11 +33,19 @@ export function arrangeBooks(assets, saved) {
       unplaced.push(asset);
     }
   }
-  const featured = saved == null && books.find(asset => asset.cover);
+  // Give each group a recognisable cover. Saved positions always take priority.
+  const featured = new Set();
+  if (!saved) {
+    for (let index = 0; index < books.length; index += 7) {
+      const group = books.slice(index, index + 7).filter(book => book.cover);
+      const pick = group.find(book => book.status === '在读') || group.find(book => book.rating >= 4) || group[0];
+      if (pick) featured.add(pick.id);
+    }
+  }
   let row = 0;
   let slot = 0;
   for (const asset of unplaced) {
-    const faceOut = asset === featured;
+    const faceOut = featured.has(asset.id);
     while (!fitsOnShelf(byRow.get(row) || [], asset.id, row, slot, faceOut)) {
       if (++slot === shelfSlots) {
         row++;
@@ -52,4 +60,24 @@ export function arrangeBooks(assets, saved) {
     }
   }
   return layout.sort((a, b) => a.row - b.row || a.slot - b.slot);
+}
+
+// Insert at a seam. Shift only the run of neighbours that the inserted book touches.
+export function insertBefore(books, id, targetId) {
+  const moving = books.find(book => book.asset.id === id);
+  if (!moving || id === targetId) return null;
+  const ordered = books.filter(book => book !== moving);
+  const index = ordered.findIndex(book => book.asset.id === targetId);
+  if (index < 0) return null;
+  let { row, slot } = ordered[index];
+  ordered.splice(index, 0, moving);
+  for (let i = index; i < ordered.length; i++) {
+    const book = ordered[i];
+    if (i > index && (book.row > row || (book.row === row && book.slot >= slot))) break;
+    const span = bookSpan(book.faceOut);
+    if (slot + span > shelfSlots) { row++; slot = 0; }
+    ordered[i] = { ...book, row, slot };
+    slot += span;
+  }
+  return ordered;
 }

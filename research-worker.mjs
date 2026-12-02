@@ -12,8 +12,10 @@ async function execute(job, control) {
   const expired = setTimeout(() => control.abort(new Error('调研超时，请缩小主题后重试。')), 75_000);
   let result;
   try {
+    const asset = job.assetId && read().assets.find(item => item.id === job.assetId);
     result = await runPiResearch(job, {
       signal:control.signal,
+      personalRecord: asset ? { title:asset.title, creator:asset.creator, note:asset.note?.slice(0,1200) } : undefined,
       log(text) {
         change(state => {
           const current = jobs(state).find(item => item.id === job.id);

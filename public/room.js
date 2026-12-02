@@ -13,6 +13,11 @@ const anchors = {
   inbox:  { saved: [24,79], xyz: [-3.32,0,2.18], height: 1.01 },
   desk:   { saved: [69,78], xyz: [2.70,0,1.23], height: 1.40 }
 };
+const artworkPlacements = {
+  books: {size:[.29,.435],position:[-.33,2.16,.432],tilt:-.065},
+  records: {size:[.44,.44],position:[-.82,1.39,-.26],tilt:.08},
+  films: {size:[.73,.43],position:[-.09,.81,.272],tilt:0}
+};
 
 function random(seed = 61) {
   return () => {
@@ -106,12 +111,17 @@ class Room {
     this.target = new T.Vector3(.03,1.40,0);
     this.camera.position.set(12,10.7,15.5);
     this.camera.lookAt(this.target);
+    this.camera.updateMatrixWorld();
+    this.viewCamera = this.camera.clone();
+    this.orbit = 0;
+    this.pivotOffset = new T.Vector3();
+    this.verticalAxis = new T.Vector3(0,1,0);
     this.renderer = new T.WebGLRenderer({alpha:true,antialias:true,powerPreference:'low-power'});
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.7));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFShadowMap;
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.23;
+    this.renderer.toneMappingExposure = 1.17;
     this.renderer.domElement.className='room-canvas';
     this.renderer.domElement.setAttribute('aria-hidden','true');
     this.materials = new Map();
@@ -295,7 +305,7 @@ class Room {
     this.frame(1.24,2.84,-3.55,.84,.73,viewTexture(true));
     this.frame(3.31,2.79,-3.55,.55,.76,viewTexture(true));
 
-    const ground = new T.Mesh(new T.PlaneGeometry(22,22),new T.ShadowMaterial({opacity:.13}));
+    const ground = new T.Mesh(new T.PlaneGeometry(28,28),new T.ShadowMaterial({opacity:.16}));
     ground.rotation.x=-Math.PI/2;ground.position.y=-.35;ground.receiveShadow=true;this.scene.add(ground);
   }
   frame(x,y,z,w,h,map) {
@@ -349,7 +359,7 @@ class Room {
     if (this.contentsSignature === signature) return;
     this.contentsSignature = signature;
     for (const group of [this.bookContents,this.recordContents]) {
-      for (const mesh of group.children) mesh.geometry.dispose();
+      group.traverse(part => part.geometry?.dispose());
       group.clear();
     }
     const color = (asset) => {
@@ -361,8 +371,11 @@ class Room {
       const height = .35 + (asset.title.length%4)*.039;
       const width = asset.pages ? Math.min(.186,.092+asset.pages/4400) : .11+(i%3)*.019;
       const x = -.66+col*.20, y = [.445,1.176,1.905][row];
-      this.box(this.bookContents,width,height,.33,x,y+height/2,.042,color(asset));
-      this.box(this.bookContents,width*.74,.015,.008,x,y+height-.09,.212,0xceaa7b);
+      const book = new T.Group();
+      book.position.set(x,y,.042);
+      this.bookContents.add(book);
+      this.box(book,width,height,.33,0,height/2,0,color(asset));
+      this.box(book,width*.74,.015,.008,0,height-.09,.17,0xceaa7b);
     });
     records.forEach((asset,i) => {
       const x = (i<6?-.90:.14)+(i%6)*.124;
@@ -370,7 +383,7 @@ class Room {
       sleeve.rotation.z = -.11;
     });
   }
-  mount(element,current,assets,night) {
+  mount(element,current,assets,night,focusKey,posterUrl,orbit) {
     if (this.host !== element) {
       this.observer.disconnect();
       this.host = element;
@@ -379,8 +392,11 @@ class Room {
     }
     this.observer.observe(this.host);
     this.current = current;
+    this.focusKey = focusKey;
+    this.orbit = orbit;
     this.fillCollections(assets);
     this.applyLight(night);
+    if (focusKey) this.showFocusedObject = this.animateObject(focusKey,posterUrl);
     this.resize();
   }
   applyLight(night) {
@@ -400,15 +416,42 @@ class Room {
     const {clientWidth:w,clientHeight:h}=this.host;
     if(!w||!h) return;
     const aspect=w/h;
-    const widthWithMargin = w < 600 ? 14.7 : 13.1;
-    const height=Math.max(9.35,widthWithMargin/aspect);
-    this.camera.left=-height*aspect/2;this.camera.right=height*aspect/2;
+    const viewport = document.documentElement.clientWidth;
+    if (!this.focusKey) this.layoutViewport = {viewport,w,h};
+    const layout = this.layoutViewport?.viewport === viewport ? this.layoutViewport :
+      {w:viewport,h:Math.max(355,innerHeight-(viewport <= 760 ? 224 : 146))};
+    const layoutAspect = layout.w/layout.h;
+    const widthWithMargin = layout.w < 600 ? 14.7 : 13.1;
+    const height=Math.max(9.35,widthWithMargin/layoutAspect);
+    this.camera.left=-height*layoutAspect/2;this.camera.right=height*layoutAspect/2;
     this.camera.top=height/2;this.camera.bottom=-height/2;
     this.camera.updateProjectionMatrix();
+    const wide = w >= 1000 && aspect > 1.25;
+    const frameHeight = Math.max(wide ? 9.55 : 8.7,(wide ? 18.2 : 13.45)/aspect);
+    const frameWidth = frameHeight * aspect;
+    const shift = wide ? frameWidth * .100 : 0;
+    this.viewCamera.left = -frameWidth/2-shift;
+    this.viewCamera.right = frameWidth/2-shift;
+    const verticalShift = !this.focusKey && w <= 460 ? frameHeight * .10 :
+      aspect < .85 ? frameHeight * .06 : 0;
+    this.viewCamera.top = frameHeight/2 + verticalShift;
+    this.viewCamera.bottom = -frameHeight/2 + verticalShift;
+    this.viewCamera.updateProjectionMatrix();
     this.renderer.setSize(w,h,false);
     this.draw();
   }
+  setOrbit(angle) {
+    const next = T.MathUtils.clamp(angle,-.31,.33);
+    if (next === this.orbit) return;
+    this.orbit = next;
+    this.draw();
+  }
   draw() {
+    this.pivotOffset.copy(this.camera.position).sub(this.target).applyAxisAngle(this.verticalAxis,this.orbit);
+    this.pivotOffset.y *= .83;
+    this.viewCamera.position.copy(this.target).add(this.pivotOffset);
+    this.viewCamera.lookAt(this.target);
+    this.viewCamera.updateMatrixWorld();
     for (const item of this.current.furniture) {
       const base=anchors[item.key], object=this.objects[item.key];
       object.visible=item.visible;
@@ -429,18 +472,24 @@ class Room {
       const btn = this.host.querySelector('[data-furniture="'+item.key+'"]');
       if (btn) {
         this.projector.copy(object.position).y += base.height;
-        this.projector.project(this.camera);
+        this.projector.project(this.viewCamera);
         btn.style.left = (this.projector.x+1)*50+'%';
         btn.style.top = (1-this.projector.y)*50+'%';
       }
     }
-    this.renderer.render(this.scene,this.camera);
+    if (this.focusKey) {
+      const camera = this.viewCamera.clone();
+      this.frameFurniture(camera,this.furnitureFrame(this.focusKey),1);
+      this.showFocusedObject(1);
+      this.renderer.render(this.scene,camera);
+      this.positionCollectionHotspot(camera);
+    } else this.renderer.render(this.scene,this.viewCamera);
   }
   pick(clientX, clientY) {
     if (!this.host?.isConnected) return '';
     const bounds = this.host.getBoundingClientRect();
     this.coords.set((clientX-bounds.left)/bounds.width*2-1,1-(clientY-bounds.top)/bounds.height*2);
-    this.picker.setFromCamera(this.coords,this.camera);
+    this.picker.setFromCamera(this.coords,this.viewCamera);
     const visible = this.current.furniture.filter(item => item.visible).map(item => this.objects[item.key]);
     const hit = this.picker.intersectObjects(visible,true)[0]?.object;
     if (!hit) return '';
@@ -450,11 +499,134 @@ class Room {
     }
     return '';
   }
-  detach() { this.observer.disconnect(); }
+  furnitureFrame(key) {
+    const isBook = key === 'books';
+    const isFilm = key === 'films';
+    const focus = this.objects[key].position.clone().add(new T.Vector3(0, isBook ? 1.52 : isFilm ? .88 : 1.01, .17));
+    const position = focus.clone().add(new T.Vector3(isBook ? 3 : isFilm ? 4 : 6.5, isBook ? 3.4 : 4.6, 15));
+    return {focus,position,height:isBook ? 3.42 : isFilm ? 1.87 : 2.67,width:isFilm ? 1.93 : 2.68};
+  }
+  frameFurniture(camera,frame,progress) {
+    const view = this.viewCamera;
+    const center = (view.left+view.right)/2;
+    const centerY = (view.top+view.bottom)/2;
+    const zoom = Math.min((view.top-view.bottom)/frame.height, (view.right-view.left)/frame.width);
+    const captionClearance = this.focusKey && this.host.clientWidth <= 460 ? (view.top-view.bottom)*.11/zoom : 0;
+    camera.position.lerpVectors(view.position,frame.position,progress);
+    camera.lookAt(this.projector.lerpVectors(this.target,frame.focus,progress));
+    camera.left = view.left - center * progress;
+    camera.right = view.right - center * progress;
+    camera.top = view.top - (centerY+captionClearance) * progress;
+    camera.bottom = view.bottom - (centerY+captionClearance) * progress;
+    camera.zoom = zoom ** progress;
+    camera.updateProjectionMatrix();
+  }
+  positionCollectionHotspot(camera) {
+    const control = this.host.querySelector('.collection-hotspot');
+    if (!control) return;
+    const furniture = this.objects[this.focusKey];
+    const {size:[w,h],position:[x,y,z],tilt} = artworkPlacements[this.focusKey];
+    const corner = new T.Vector3();
+    const sin = Math.sin(tilt), cos = Math.cos(tilt);
+    const xs = [], ys = [];
+    for (const u of [-w/2,w/2]) {
+      for (const v of [-h/2,h/2]) {
+        corner.set(x + u*cos - v*sin,y + u*sin + v*cos,z);
+        furniture.localToWorld(corner).project(camera);
+        xs.push((corner.x+1)*50);
+        ys.push((1-corner.y)*50);
+      }
+    }
+    const left = Math.min(...xs), right = Math.max(...xs);
+    const top = Math.min(...ys), bottom = Math.max(...ys);
+    control.style.left = (left+right)/2 + '%';
+    control.style.top = (top+bottom)/2 + '%';
+    control.style.width = right-left + '%';
+    control.style.height = bottom-top + '%';
+    control.hidden = false;
+  }
+  animateObject(key, posterUrl) {
+    const furniture = this.objects[key];
+    const isBook = key === 'books';
+    const isFilm = key === 'films';
+    const contents = isBook ? this.bookContents : this.recordContents;
+    // A volume near eye level, or a sleeve near the middle of the record bin.
+    const piece = isFilm ? null : contents.children[Math.min(contents.children.length - 1, isBook ? 10 : 3)];
+    const startZ = piece?.position.z, startY = piece?.position.y, startTilt = piece?.rotation.x;
+    const glow = this.tvScreen.emissiveIntensity;
+    let artwork, ended = false;
+    if (posterUrl) {
+      const image = new Image();
+      image.crossOrigin = 'anonymous';
+      image.onload = () => {
+        if (ended) return;
+        const map = texture(isBook ? 192 : 288,isFilm ? 172 : 288,(ctx,w,h) => {
+          ctx.fillStyle = isFilm ? '#272d28' : '#b3926e';
+          ctx.fillRect(0,0,w,h);
+          const width = Math.min(w,h * image.naturalWidth / image.naturalHeight);
+          const height = width * image.naturalHeight / image.naturalWidth;
+          ctx.drawImage(image,(w-width)/2,(h-height)/2,width,height);
+          if (isFilm) {
+            ctx.fillStyle = '#14221e24';
+            for (let y=0;y<h;y+=4) ctx.fillRect(0,y,w,1);
+          }
+        });
+        const placement = artworkPlacements[key];
+        artwork = this.plane(furniture,...placement.size,...placement.position,map);
+        artwork.rotation.z = placement.tilt;
+        artwork.material.transparent = true;
+        artwork.material.opacity = 0;
+        if (this.focusKey) this.draw();
+      };
+      image.src = posterUrl;
+    }
+    this.resetApproach = () => {
+      ended = true;
+      if (artwork) {
+        furniture.remove(artwork);
+        artwork.geometry.dispose();
+        artwork.material.map.dispose();
+        artwork.material.dispose();
+      }
+      if (piece) { piece.position.z = startZ; piece.position.y = startY; piece.rotation.x = startTilt; }
+      this.tvScreen.emissiveIntensity = glow;
+      this.resetApproach = null;
+    };
+    return t => {
+      const reveal = T.MathUtils.smoothstep(t,.34,.90);
+      if (piece) {
+        piece.position.z = startZ + reveal * (isBook ? .24 : .36);
+        piece.position.y = startY + reveal * (isBook ? .015 : .19);
+        piece.rotation.x = startTilt + reveal * (isBook ? .16 : -.15);
+      }
+      if (isFilm) this.tvScreen.emissiveIntensity = glow + reveal * 1.5;
+      if (artwork) artwork.material.opacity = T.MathUtils.smoothstep(t,.45,.88);
+    };
+  }
+  async approach(key, reduceMotion, posterUrl) {
+    const host = this.host;
+    const camera = this.viewCamera.clone();
+    const frame = this.furnitureFrame(key);
+    const showObject = this.animateObject(key,posterUrl);
+    const start = performance.now();
+    while (host.isConnected && this.host === host && this.resetApproach && !reduceMotion.matches) {
+      const t = Math.min((performance.now()-start)/690, 1);
+      this.frameFurniture(camera,frame,T.MathUtils.smootherstep(t,0,1));
+      showObject(t);
+      this.renderer.render(this.scene,camera);
+      if (t === 1) break;
+      await new Promise(requestAnimationFrame);
+    }
+  }
+  detach() {
+    this.observer.disconnect();
+    this.resetApproach?.();
+    this.orbit = 0;
+  }
 }
 let room;
-export function mountRoom(host,state,assets,night) {
+export function mountRoom(host,state,assets,night,focusKey,posterUrl,orbit) {
   room ||= new Room();
-  room.mount(host,state,assets,night);
+  room.mount(host,state,assets,night,focusKey,posterUrl,orbit);
   return room;
 }

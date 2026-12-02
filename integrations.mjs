@@ -167,13 +167,20 @@ function catalogKey(value) {
   return clean(value).normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
+// Douban keeps a subtitle in the title field, while catalogs often split or drop it.
+function titleForms(value) {
+  const text = clean(value);
+  return new Set([catalogKey(text), catalogKey(text.split(/[：:（(]|——|\s-\s/)[0])].filter(Boolean));
+}
+const sharesTitle = (a, b) => [...a].some(key => b.has(key));
+
 export async function findAssetArtwork(asset) {
   try {
     const entries = await metadata(asset);
     const creatorKey = catalogKey(asset.creator);
     const matches = entries.filter(item => item.cover && (!creatorKey || catalogKey(item.creator) === creatorKey));
-    const titleKey = catalogKey(asset.title);
-    const exact = matches.filter(item => catalogKey(item.title) === titleKey || catalogKey(item.alias) === titleKey);
+    const titleKeys = titleForms(asset.title);
+    const exact = matches.filter(item => sharesTitle(titleKeys, titleForms(item.title)) || sharesTitle(titleKeys, titleForms(item.alias)));
     const identities = new Set(exact.map(item => catalogKey(item.creator)));
     return {
       artwork: exact.length === 1 || (identities.size === 1 && !identities.has('')) ? exact[0] : null,

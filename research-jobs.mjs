@@ -1,4 +1,4 @@
-import { clean, notify, requireThat } from './domain.mjs';
+import { assetEvidence, clean, notify, requireThat } from './domain.mjs';
 import { id, now } from './store.mjs';
 
 export const researchSources = [
@@ -24,7 +24,9 @@ export function changeResearch(state, body, configured) {
   const selected = Array.isArray(body.sources) ? new Set(body.sources) : new Set();
   const sources = researchSources.filter(source => selected.has(source.id));
   requireThat(sources.length >= 1 && sources.length === selected.size, '请选择列表中的公开来源');
-  jobs.unshift({ id: id(), title, sources, createdAt: now(), status: 'queued', events: [] });
+  const assetId = clean(body.assetId, 64);
+  requireThat(!assetId || state.assets.some(item => item.id === assetId), '选中的收藏已不存在');
+  jobs.unshift({ id: id(), title, sources, ...(assetId ? { assetId } : {}), createdAt: now(), status: 'queued', events: [] });
 }
 
 export const leaseMs = 8_000;
@@ -58,6 +60,8 @@ export function finishResearch(state, job, result) {
   job.status = 'completed';
   job.report = result.report;
   job.references = result.references;
-  notify(state, '调研完成 · ' + job.title, 'Pi 已整理 ' + result.references.length + ' 个公开来源。可以下载 Markdown 查看完整报告。');
-  state.inbox[0].researchId = job.id;
+  const asset = job.assetId && state.assets.find(item => item.id === job.assetId);
+  const evidence = asset && result.report.includes('[我的收藏]') ? [assetEvidence(asset)] : [];
+  const receipt = notify(state, '调研完成 · ' + job.title, '已整理 ' + result.references.length + ' 个公开来源。', evidence);
+  receipt.researchId = job.id;
 }

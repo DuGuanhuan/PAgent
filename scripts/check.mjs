@@ -41,4 +41,31 @@ assert.equal(normalizeNote('标签: 成长'), '');
 assert.equal(normalizeNote(null), '');
 assert.equal(noteDate(dirtyNote), '2023-08-07');
 assert.equal(noteDate('没有日期'), '');
+const { artworkSummary, coverFromPayload, doubanSubject, requeueDoubanArtwork } = await import('../douban-covers.mjs');
+assert.deepEqual(doubanSubject('https://book.douban.com/subject/27140963/'),
+  { type:'book', id:'27140963', url:'https://book.douban.com/subject/27140963/' });
+assert.deepEqual(doubanSubject('https://movie.douban.com/subject/1291999'), doubanSubject('https://movie.douban.com/subject/1291999/'));
+assert.equal(doubanSubject('http://book.douban.com/subject/27140963/'), null);
+assert.equal(doubanSubject('https://example.com/subject/1/'), null);
+const doubanCoverUrl = 'https://img3.doubanio.com/view/subject/l/public/s29549119.jpg';
+assert.equal(coverFromPayload({ pic:{ large:doubanCoverUrl } }), doubanCoverUrl);
+assert.equal(coverFromPayload({ pic:{ normal:doubanCoverUrl } }), doubanCoverUrl);
+assert.equal(coverFromPayload({ pic:{ large:'https://example.com/a.jpg' } }), '');
+assert.equal(coverFromPayload(null), '');
+const coverState = {
+  assets: [
+    { id:'a', cover:doubanCoverUrl, douban:{ url:'https://book.douban.com/subject/1/' } },
+    { id:'b', douban:{ url:'https://book.douban.com/subject/2/' } },
+    { id:'c', douban:{ url:'https://book.douban.com/subject/3/' } },
+    { id:'d', douban:{ url:'https://book.douban.com/subject/4/' } }
+  ],
+  doubanArtwork: [{ id:'b', nextAt:0, attempts:2 }],
+  doubanArtworkMissing: ['c']
+};
+assert.deepEqual(artworkSummary(coverState), { total:4, found:1, pending:1, missing:1, waiting:1 });
+assert.equal(requeueDoubanArtwork(coverState), 2);
+assert.equal(coverState.doubanArtwork.length, 3);
+assert.equal(coverState.doubanArtwork.every(job => job.nextAt === 0 && job.attempts === 0), true);
+assert.deepEqual(coverState.doubanArtworkMissing, []);
+assert.deepEqual(artworkSummary(coverState), { total:4, found:1, pending:3, missing:0, waiting:0 });
 console.log(`语法、归一化和 ${features.length} 条验收契约检查通过`);

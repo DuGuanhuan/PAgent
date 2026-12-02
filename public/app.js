@@ -1,19 +1,19 @@
-import { arrangeBooks, bookSpan, fitsOnShelf, lastBookRow, shelfSlots } from './bookshelf.js';
+import { arrangeBooks, bookSpan, fitsOnShelf, insertBefore, lastBookRow, shelfSlots } from './bookshelf.js';
 
 const main = document.querySelector('#main');
 const nav = document.querySelector('#nav');
 const modal = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
 const sections = {
-  room: ['我的房间', 'MY ROOM', 'room'],
-  books: ['书架', 'BOOKSHELF', 'books'],
-  records: ['唱片架', 'RECORDS', 'records'],
-  films: ['电视柜', 'CINEMA', 'films'],
-  mind: ['镜子', 'MY MIND', 'mind'],
-  inbox: ['信箱', 'INBOX', 'inbox'],
-  desk: ['工作台', 'MY AGENT', 'desk'],
-  settings: ['设置', 'SETTINGS', 'settings'],
-  connectors: ['连接器', 'CONNECTORS', 'connectors']
+  room: ['我的房间', 'room'],
+  books: ['书架', 'books'],
+  records: ['唱片架', 'records'],
+  films: ['电视柜', 'films'],
+  mind: ['镜子', 'mind'],
+  inbox: ['信箱', 'inbox'],
+  desk: ['工作台', 'desk'],
+  settings: ['设置', 'settings'],
+  connectors: ['连接器', 'connectors']
 };
 const taskLabels = { scheduled: '计划中', paused: '已暂停', completed: '已完成', cancelled: '已取消', failed: '待处理',
   succeeded: '成功', skipped: '未触发' };
@@ -39,14 +39,21 @@ let toastTimer;
 let sceneView;
 let roomModule;
 let night = false;
+let overviewOrbit = 0;
 let entering = false;
+let arrivalCollection;
+let arrivalTransition;
 let lastRenderedPage;
+let followupResearchId;
+let focusDeskComposer = false;
 let recordOnDeck;
 let shelfDrag;
 let suppressShelfClick = false;
 let arrangingBooks = false;
 let selectedBook;
 let bookDrag;
+const collectionPositions = new Map();
+const shelfResize = new ResizeObserver(([{ target }]) => updateShelfControls(target));
 const roomNames = { fern:'蕨绿', dusk:'暮紫', sand:'暖砂' };
 const shelfColors = ['#906052','#53675e','#785b6a','#a5865a','#55536e','#637787','#a16d49','#755446'];
 const coverTones = [
@@ -69,13 +76,13 @@ function esc(value) {
 }
 function page() {
   const key = location.hash.slice(1).split('/')[0];
-  return Object.hasOwn(sections, key) ? key : 'room';
+  return Object.hasOwn(sections, key) ? key : 'desk';
 }
 const time = value => value ? new Date(value).toLocaleString('zh-CN', { month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit' }) : '';
 const unread = () => state.inbox.filter(item => !item.readAt).length;
-const button = (label, data, kind = '') => '<button type="button" class="' + kind + '" ' + data + '>' + esc(label) + '</button>';
+const button = (label, data, kind = '', glyph = '') => '<button type="button" class="' + kind + '" ' + data + '>' + (glyph ? icon(glyph) : '') + esc(label) + '</button>';
 const action = (label, type, verb, id, kind = 'small') =>
-  button(label, 'data-action="' + type + '" data-verb="' + verb + '" data-id="' + esc(id) + '"', kind);
+  button(label, 'data-action="' + type + '" data-verb="' + verb + '" data-id="' + esc(id) + '"', kind, verb === 'collect' ? 'plus' : '');
 const options = (choices, selected) => choices.map(option => {
   const [value, label] = Array.isArray(option) ? option : [option, option];
   return '<option value="' + esc(value) + '"' + (String(value) === String(selected) ? ' selected' : '') + '>' + esc(label) + '</option>';
@@ -124,7 +131,7 @@ function collectionView(type) {
     const saved = localStorage.getItem('habitat:view:' + type);
     if (saved === 'shelf' || saved === 'grid') return saved;
   } catch {}
-  return type === 'book' && !matchMedia('(max-width: 720px)').matches ? 'shelf' : 'grid';
+  return 'shelf';
 }
 function setCollectionView(type, view) {
   try { localStorage.setItem('habitat:view:' + type, view); } catch {}
@@ -146,13 +153,17 @@ function evidence(sources = []) {
 }
 
 function heading(key, description, controls = '') {
-  return '<div class="page-head"><div><p class="eyebrow">' + sections[key][1] + '</p><h1>' + sections[key][0] +
-    '</h1><p>' + esc(description) + '</p></div><div class="toolbar">' + controls + '</div></div>';
+  return '<header class="page-head"><div><h1>' + sections[key][0] + '</h1><p>' + esc(description) + '</p></div>' +
+    (controls ? '<div class="toolbar">' + controls + '</div>' : '') + '</header>';
 }
 function renderNav() {
-  nav.innerHTML = Object.entries(sections).filter(([key]) => !['settings','connectors'].includes(key)).map(([key, [label,,iconName]]) =>
-    '<a href="#' + key + '"' + (page() === key ? ' aria-current="page"' : '') + '>' + icon(iconName) +
-    '<span>' + label + '</span>' + (key === 'inbox' && unread() ? '<span class="count">' + unread() + '</span>' : '') + '</a>').join('');
+  const active = page();
+  const destinations = active === 'desk' ? ['desk','inbox','room'] : Object.keys(sections).filter(view => !['settings','connectors'].includes(view));
+  nav.innerHTML = destinations.map(key => {
+    const [label, iconName] = sections[key];
+    return '<a href="#' + key + '"' + (active === key ? ' aria-current="page"' : '') + '>' + icon(iconName) +
+      '<span>' + label + '</span>' + (key === 'inbox' && unread() ? '<span class="count">' + unread() + '</span>' : '') + '</a>';
+  }).join('');
 }
 function roomCounts() {
   return {
@@ -168,65 +179,84 @@ function renderRoom() {
   const room = draftRoom || state.room;
   const counts = roomCounts();
   const controls = draftRoom ? button('取消', 'data-room="cancel"') + button('保存布局', 'data-room="save"', 'primary') :
-    button('布置房间', 'data-room="edit"', 'room-edit');
+    button('布置房间', 'data-room="edit"', 'room-edit', 'layout');
   const objects = room.furniture.filter(item => item.visible).map(item => {
-    const [name,,iconName] = sections[item.key];
+    const [name, iconName] = sections[item.key];
     return `<button type="button" class="furniture" data-furniture="${item.key}" style="left:${item.x}%;top:${item.y}%" aria-label="${name}">${icon(iconName, 'fallback-icon')}<span class="pin" aria-hidden="true">${icon('plus')}</span><span class="tag">${name}${counts[item.key] ? ' · ' + counts[item.key] : ''}</span></button>`;
   }).join('');
-  const index = room.furniture.filter(item => item.visible).map(item => {
-    const [name,,iconName] = sections[item.key];
+  const index = room.furniture.map(item => {
+    const [name, iconName] = sections[item.key];
     return `<a class="room-chip" href="#${item.key}">${icon(iconName)}<span>${name}</span>${counts[item.key] ? '<small>' + counts[item.key] + '</small>' : ''}</a>`;
   }).join('');
   const editor = `<div class="room-editor"><label class="theme-label">墙面主题 <select id="theme">${options(Object.entries(roomNames), room.theme)}</select></label><div class="room-switches">${room.furniture.map(item =>
-    `<label><input type="checkbox" data-visible="${item.key}" ${item.visible ? 'checked' : ''}>${sections[item.key][0]}</label>`).join('')}</div><p>拖动热点移动家具。也可用方向键微调。</p></div>`;
+    `<label><input type="checkbox" data-visible="${item.key}" ${item.visible ? 'checked' : ''}>${sections[item.key][0]}</label>`).join('')}</div></div>`;
   return `<div class="room-layout">
+    <header class="room-bar">
+      <h1>我的房间</h1>
+      <p>${draftRoom ? '拖动家具，或用方向键微调位置。' : '点家具打开收藏<span class="room-orbit-hint">，拖动切换视角</span>。'}</p>
+    </header>
     <section class="room-exhibit" aria-label="可交互的房间">
-      <div class="room-bar">
-        <div><h1>我的房间</h1></div>
-        <div class="room-controls">${controls}
-          <button type="button" class="light-switch" data-room="light" aria-pressed="${night}" aria-label="${night ? '切换到日间' : '切换到夜间'}">${icon(night ? 'moon' : 'sun')}<span>${night ? '夜间' : '日间'}</span></button>
-        </div>
-      </div>
-      ${draftRoom ? editor : ''}
       <div class="scene${draftRoom ? ' editing' : ''}${night ? ' night' : ''}" data-theme="${room.theme}">
         <div class="room-fallback" aria-hidden="true"><div class="wall-a"></div><div class="wall-b"></div><div class="window"></div><div class="plinth"></div><div class="floor"></div><div class="rug"></div></div>${objects}
       </div>
-      <div class="room-caption"><span>${draftRoom ? '选择或移动家具' : '点选家具，进入收藏与记忆'}</span></div>
-      ${draftRoom ? '' : `<nav class="room-index" aria-label="家具快捷入口">${index}</nav>`}
     </section>
+    ${draftRoom ? editor : `<nav class="room-index" aria-label="家具快捷入口">${index}</nav>`}
+    <div class="room-controls toolbar">
+      ${draftRoom ? '' : button('视角复位','data-room="reset" title="视角复位"','room-reset','orbit')}
+      <button type="button" class="light-switch" data-room="light" aria-pressed="${night}" aria-label="夜间灯光" title="切换昼夜">${icon(night ? 'moon' : 'sun')}<span>${night ? '夜间' : '日间'}</span></button>
+      ${controls}
+    </div>
   </div>`;
 }
 
-async function attachRoom(host) {
+async function attachRoom(host, focusKey) {
   try {
     roomModule ||= import('/room.js');
     const { mountRoom } = await roomModule;
     if (!host.isConnected) return;
-    sceneView = mountRoom(host, draftRoom || state.room, state.assets, night);
+    sceneView = mountRoom(host, draftRoom || state.room, state.assets, night, focusKey,
+      focusKey ? featuredCover(focusKey) : '', draftRoom ? 0 : overviewOrbit);
   } catch (error) {
     console.warn('3D room unavailable:', error.message);
   }
 }
-function enterRoomObject(key) {
+async function enterRoomObject(key) {
   if (!key || draftRoom || entering) return;
   const item = main.querySelector('.furniture[data-furniture="' + key + '"]');
   const scene = item?.closest('.scene');
   if (!scene || reducedMotion.matches) {
+    if (scene && collections[key]) arrivalCollection = key;
     location.hash = key;
     return;
   }
   entering = true;
-  scene.style.setProperty('--focus-x',item.style.left);
-  scene.style.setProperty('--focus-y',item.style.top);
-  scene.classList.add('entering');
-  setTimeout(() => {
-    if (scene.isConnected && page() === 'room') location.hash = key;
+  try {
+    if (collections[key] && sceneView) {
+      scene.classList.add('approaching');
+      await sceneView.approach(key, reducedMotion, featuredCover(key));
+    } else {
+      scene.style.setProperty('--focus-x',item.style.left);
+      scene.style.setProperty('--focus-y',item.style.top);
+      scene.classList.add('entering');
+      await new Promise(resolve => setTimeout(resolve, 210));
+    }
+  } catch (error) {
+    console.warn('Room approach unavailable:', error.message);
+  } finally {
+    if (scene.isConnected && page() === 'room') {
+      if (collections[key]) arrivalCollection = key;
+      location.hash = key;
+    }
     entering = false;
-  }, 210);
+  }
 }
 function shelfColor(asset) {
   const chars = Array.from(asset.type === 'book' ? asset.title : asset.category || asset.title);
   return shelfColors[chars.reduce((sum,char) => sum + char.codePointAt(0), 0) % shelfColors.length];
+}
+// Douban's image host rejects hotlinks, so those covers are served by the local app.
+function coverSrc(url) {
+  return /^https:\/\/(?:[a-z0-9-]+\.)*doubanio\.com\//i.test(url || '') ? '/api/cover?src=' + encodeURIComponent(url) : url;
 }
 function coverArt(asset) {
   const seed = Array.from((asset.id || '') + asset.title).reduce((sum, char) => sum + char.codePointAt(0), 0);
@@ -234,7 +264,7 @@ function coverArt(asset) {
   const kind = { book:'藏书', record:'唱片', film:'影像' }[asset.type] || '收藏';
   const meta = asset.creator || asset.category || '';
   const fallback = `<div class="cover-type"><span class="cover-kicker">${kind}</span><strong>${esc(asset.title)}</strong>${meta ? `<span class="cover-meta">${esc(meta)}</span>` : ''}<i class="cover-mark" aria-hidden="true"></i></div>`;
-  const img = /^https:\/\//i.test(asset.cover || '') ? `<img src="${esc(asset.cover)}" alt="" loading="lazy" decoding="async">` : '';
+  const img = /^https:\/\//i.test(asset.cover || '') ? `<img src="${esc(coverSrc(asset.cover))}" alt="" loading="lazy" decoding="async">` : '';
   return `<div class="object-cover" data-type="${asset.type}" data-layout="${seed % 3 === 0 ? 'b' : 'a'}" style="--binding:${binding};--cover-ink:${ink};--cover-accent:${accent}">${fallback}${img}</div>`;
 }
 function relatedAssets(asset) {
@@ -246,19 +276,19 @@ function relatedAssets(asset) {
 function displayAsset(asset) {
   if (asset.type === 'film') {
     return `<button type="button" class="film-tape${asset.cover ? ' has-poster' : ''}" id="item-${esc(asset.id)}" data-asset-open="${esc(asset.id)}" aria-label="${esc(asset.title)}">
-      ${asset.cover ? coverArt(asset) : '<span class="tape-reels" aria-hidden="true"></span>'}<span class="tape-label" style="--binding:${shelfColor(asset)}">${esc(asset.title)}</span>
+      ${coverArt(asset)}<span class="tape-label" style="--binding:${shelfColor(asset)}">${esc(asset.title)}</span>
     </button>`;
   }
   return `<button type="button" class="record-sleeve" id="item-${esc(asset.id)}" data-asset-open="${esc(asset.id)}" aria-label="${esc(asset.title)}"><span class="grooved-disc" aria-hidden="true"></span>${coverArt(asset)}<span class="record-label">${esc(asset.title)}</span></button>`;
 }
 function shelfBook({ asset, slot, faceOut }) {
-  const rise = 118 + asset.title.length % 5 * 7;
-  const breadth = asset.pages ? Math.min(100, 66 + asset.pages / 14) : 77 + asset.title.length % 5 * 5;
+  const rise = 138 + asset.title.length % 5 * 8;
+  const breadth = asset.pages ? Math.min(100, 64 + asset.pages / 16) : 86 + asset.title.length % 4 * 4;
   return `<button type="button" class="${faceOut ? 'book-faceout' : 'book-spine'} shelf-book" id="item-${esc(asset.id)}"
     data-asset-open="${esc(asset.id)}" aria-label="${esc(asset.title)}" title="${esc(asset.title)}"
     ${arrangingBooks ? 'aria-pressed="' + (selectedBook === asset.id) + '"' : ''}
     style="--binding:${shelfColor(asset)};--slot:${slot + 1};--span:${bookSpan(faceOut)};--rise:${rise}px;--breadth:${breadth}%">
-    ${faceOut ? coverArt(asset) : `<span>${esc(asset.title)}</span>`}</button>`;
+    ${faceOut ? coverArt(asset) : `<span>${esc(asset.title)}</span>${asset.cover && coverSrc(asset.cover).startsWith('/api/cover?') ? `<img class="binding-sample" src="${esc(coverSrc(asset.cover))}" alt="" loading="lazy" decoding="async">` : ''}`}</button>`;
 }
 function renderBookshelf(assets, found) {
   const books = arrangeBooks(state.assets, state.bookshelf);
@@ -279,11 +309,9 @@ function renderBookshelf(assets, found) {
       <span aria-live="polite">${found.length}${filtered ? ' / ' + assets.length : ''} 本</span>
       ${arrangingBooks && selected ? button(selected.faceOut ? '书脊朝外' : '封面朝外', 'data-turn-book', 'small') : ''}
     </div>
-    ${arrangingBooks ? '<p class="bookshelf-hint" id="bookshelf-hint">拖动书籍，或选中后点空位。用方向键也能移动。</p>' : ''}
+    ${arrangingBooks ? '<p class="bookshelf-hint" id="bookshelf-hint">拖到层板空位，或拖到另一本书的左缘插入。方向键也能移动。</p>' : ''}
     <div class="bookshelf-case">
-      ${found.length ? '' : `<div class="bookshelf-empty">${assets.length
-        ? '<p>没有匹配的书籍。</p>' + button('清除筛选','data-clear-filters','small')
-        : action('请 AI 收藏','asset','collect','book','primary')}</div>`}
+      ${found.length ? '' : `<div class="bookshelf-empty"><p>没有匹配的书籍。</p>${button('清除筛选','data-clear-filters','small')}</div>`}
       ${rowNumbers.map(row => `<div class="book-level"><div class="book-slots" data-book-row="${row}" role="group" aria-label="第 ${row + 1} 层">
         ${(rows.get(row) || []).map(shelfBook).join('')}
       </div></div>`).join('')}
@@ -291,6 +319,21 @@ function renderBookshelf(assets, found) {
   </section>`;
 }
 function renderAssets(key) {
+  const type = collections[key].type;
+  const work = featuredWork(type, state.assets.filter(asset => asset.type === type));
+  const visible = state.room.furniture.some(item => item.key === key && item.visible);
+  return `<div class="collection-spatial">
+    <aside class="collection-side" aria-label="${sections[key][0]}近景">
+      <div class="collection-stage">${visible ? `<div class="scene collection-scene">${work
+        ? `<button type="button" class="collection-hotspot" data-feature-open="${esc(work.id)}" aria-label="${esc('打开 · ' + work.title)}" hidden>${icon('plus')}</button>` : ''}</div>` : ''}</div>
+      <a class="back-room" href="#room">${icon('arrow-left')}回到房间</a>
+      ${work ? collectionFeature(type, work) : ''}
+    </aside>
+    <section class="collection-body">${renderCollectionBody(key)}</section>
+  </div>`;
+}
+
+function renderCollectionBody(key) {
   const { type, word, unit, surface } = collections[key];
   const assets = state.assets.filter(asset => asset.type === type);
   const found = assets.filter(asset => (!category || asset.category === category) &&
@@ -299,47 +342,115 @@ function renderAssets(key) {
   const loaded = type === 'record' && assets.find(item => item.id === recordOnDeck);
   const view = collectionView(type);
   const noun = { book:'本藏书', record:'张唱片', film:'部电影' }[type];
-  const intro = { book:'沿书脊找一本，或换成封面墙浏览。', record:'抽出封套，把唱片放上唱机。', film:'挑一盒录像带，插进电视柜。' }[type];
-  const controls = (assets.length ? action('请 AI 收藏','asset','collect',type,'small') : '') +
-    (type === 'book' && assets.length && view === 'shelf' ? button(arrangingBooks ? '完成摆放' : '摆放书籍', 'data-arrange-books aria-pressed="' + arrangingBooks + '"', 'small') : '');
+  const title = sections[key][0];
+  if (!assets.length) {
+    const first = { book:'第一本书', record:'第一张唱片', film:'第一部电影' }[type];
+    return `<header class="page-head"><h1>${title}</h1></header>
+      <section class="collection-first">
+        <p class="empty-mark" aria-hidden="true">${icon(sections[key][1])}</p>
+        <h2>收藏${first}</h2>
+        <p>告诉 Agent 作品名称，确认预览后再存入${title}。</p>
+        <div class="toolbar">${action('请 AI 收藏','asset','collect',type,'primary')}<a class="button plain" href="#desk/douban-import">从豆瓣导入${icon('external')}</a></div>
+      </section>`;
+  }
+  const arrangeLabel = arrangingBooks ? '完成摆放' : '摆放书籍';
+  const arrange = type === 'book' && view === 'shelf' ?
+    `<button type="button" class="arrange-control" data-arrange-books aria-pressed="${arrangingBooks}" aria-label="${arrangeLabel}" title="${arrangeLabel}">${icon(arrangingBooks ? 'done' : 'shelf')}<span>${arrangeLabel}</span></button>` : '';
   const toolbar = `<div id="collection-toolbar" class="collection-tools">
-    <label class="search-box">${icon('search')}<input id="search" type="search" aria-label="搜索收藏" placeholder="搜索名称、创作者、分类或笔记" value="${esc(query)}"></label>
+    <label class="search-box">${icon('search')}<input id="search" type="search" aria-label="搜索收藏" placeholder="搜索收藏" title="按名称、创作者、分类或笔记搜索" value="${esc(query)}" aria-keyshortcuts="/"><kbd aria-hidden="true">/</kbd></label>
     ${categories.length ? `<label class="select-box"><span class="sr-only">筛选分类</span><select id="category" aria-label="筛选分类">${options([['','所有分类'],...categories], category)}</select></label>` : ''}
-    <div class="segmented" role="group" aria-label="浏览方式">
+    <div class="segmented" role="group" aria-label="浏览方式"><i class="switch-thumb" aria-hidden="true"></i>
       <button type="button" data-collection-view="shelf" aria-pressed="${view === 'shelf'}">${icon('shelf')}<span>陈列</span></button>
       <button type="button" data-collection-view="grid" aria-pressed="${view === 'grid'}">${icon('grid')}<span>封面墙</span></button>
     </div>
+    ${arrange}
   </div>`;
   const surfaceResults = view === 'shelf'
     ? (type === 'book' ? renderBookshelf(assets, found)
-      : renderExhibit(type, found, assets, { word, unit, surface }))
+      : renderExhibit(type, found, { word, unit, surface }))
     : renderWall(type, assets, found, { word, unit, surface, loaded });
   const results = view === 'shelf'
     ? `<div id="results" class="collection-results">${surfaceResults}${loaded ? onDeckButton(loaded) : ''}</div>`
     : surfaceResults;
-  return `<div class="page-head collection-head"><div>
-      <a class="back-room" href="#room">${icon('arrow-left')}回到房间</a>
-      <p class="eyebrow">${sections[key][1]}</p>
-      <h1>${sections[key][0]}<span class="total">${assets.length}</span></h1>
-      <p>${assets.length} ${noun} · ${intro}</p>
-    </div><div class="toolbar">${controls}</div></div>
+  return `<header class="page-head collection-heading"><div>
+      <h1>${title}</h1><span class="collection-total"><b>${assets.length}</b> ${noun}</span>
+    </div><div class="toolbar">${action('请 AI 收藏','asset','collect',type,'primary')}</div></header>
     ${toolbar}
     ${results}`;
+}
+
+function featuredWork(type, assets) {
+  const activeStatus = { book:'在读', record:'在听', film:'在看' }[type];
+  return assets.find(item => item.status === activeStatus && item.cover)
+    || assets.find(item => item.cover && item.note && item.rating >= 4)
+    || assets.find(item => item.cover) || assets[0];
+}
+function featuredCover(key) {
+  const type = collections[key].type;
+  const work = featuredWork(type, state.assets.filter(asset => asset.type === type));
+  return /^https:\/\//i.test(work?.cover || '') ? coverSrc(work.cover) : '';
+}
+function collectionFeature(type, work) {
+  const meta = [work.creator, work.status, work.rating ? work.rating + ' / 5' : ''].filter(Boolean);
+  const label = { book:'查看这本书', record:'取出唱片', film:'查看影片' }[type];
+  return `<article class="collection-feature feature-${type}">
+    <button type="button" class="feature-object" data-feature-open="${esc(work.id)}" aria-label="${esc(label + ' · ' + work.title)}">
+      ${type === 'record' ? '<i class="vinyl-platter" aria-hidden="true"></i>' : ''}${coverArt(work)}
+    </button>
+    <div class="feature-info"><p class="feature-meta">${esc(meta.join('　/　'))}</p>
+      <h2>${esc(work.title)}</h2>${work.note ? `<blockquote>${esc(work.note)}</blockquote>` : ''}
+      ${button(label,'data-feature-open="' + esc(work.id) + '"','feature-link')}
+    </div>
+  </article>`;
 }
 
 function onDeckButton(asset) {
   return `<button type="button" class="on-deck" data-asset-open="${esc(asset.id)}">${icon('records')}唱机上 · ${esc(asset.title)}</button>`;
 }
 
-function renderExhibit(type, found, assets, { word, unit, surface }) {
+function renderExhibit(type, found, { word, unit, surface }) {
   return `<section class="collection-exhibit ${type}-exhibit" aria-label="${surface}">
-    ${type === 'film' ? '<div class="tv-set shelf-tv" aria-hidden="true"><div class="tv-screen"></div><i></i></div>' : ''}
-    <div class="shelf-track ${type}-track" aria-label="${surface}">${found.length ? found.map(displayAsset).join('') :
-      `<div class="shelf-empty">${assets.length ? '<p>没有匹配的收藏。</p>' + button('清除筛选','data-clear-filters','small') :
-        `${type === 'film' ? '' : '<span class="empty-object" aria-hidden="true"></span>'}${action('请 AI 收藏','asset','collect',type,'primary')}`}</div>`}</div>
     ${found.length ? `<div class="collection-header"><span aria-live="polite">${found.length} ${unit}${word}</span>
-      <div class="collection-controls"><button type="button" aria-label="向左浏览" data-shelf-step="-1">${icon('chevron-left')}</button><button type="button" aria-label="向右浏览" data-shelf-step="1">${icon('chevron-right')}</button></div></div>` : ''}
+      <div class="collection-controls"><button type="button" aria-label="向左浏览" data-shelf-step="-1" disabled>${icon('chevron-left')}</button><button type="button" aria-label="向右浏览" data-shelf-step="1">${icon('chevron-right')}</button></div></div>` : ''}
+    <div class="shelf-track ${type}-track" aria-label="${surface}">${found.length ? found.map(displayAsset).join('') :
+      `<div class="shelf-empty"><p>没有匹配的收藏。</p>${button('清除筛选','data-clear-filters','small')}</div>`}</div>
   </section>`;
+}
+
+function updateShelfControls(track) {
+  const previous = track.parentElement?.querySelector('[data-shelf-step="-1"]');
+  const next = track.parentElement?.querySelector('[data-shelf-step="1"]');
+  if (!previous || !next) return;
+  previous.disabled = track.scrollLeft <= 1;
+  next.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
+}
+function watchShelf() {
+  shelfResize.disconnect();
+  const track = main.querySelector('.shelf-track');
+  if (!track) return;
+  updateShelfControls(track);
+  shelfResize.observe(track);
+}
+main.addEventListener('scroll', event => {
+  if (event.target.matches('.shelf-track')) updateShelfControls(event.target);
+}, true);
+
+function readCollectionPosition() {
+  return {
+    query, category, top:window.scrollY, rail:main.querySelector('.shelf-track')?.scrollLeft,
+    rows:Array.from(main.querySelectorAll('.book-level'), level => level.scrollLeft)
+  };
+}
+function restoreCollectionPosition(position) {
+  const track = main.querySelector('.shelf-track');
+  if (track && position.rail !== undefined) {
+    track.scrollTo({left:position.rail,behavior:'instant'});
+    updateShelfControls(track);
+  }
+  main.querySelectorAll('.book-level').forEach((level, index) => {
+    if (position.rows[index]) level.scrollLeft = position.rows[index];
+  });
+  window.scrollTo({top:position.top,behavior:'instant'});
 }
 
 function assetTile(asset) {
@@ -354,10 +465,7 @@ function assetTile(asset) {
 function renderWall(type, assets, found, { word, unit, surface, loaded }) {
   const deck = loaded ? onDeckButton(loaded) : '';
   if (!found.length) {
-    const filtered = query || category;
-    return `<div id="results" class="collection-results">${assets.length
-      ? `<section class="collection-empty"><div class="empty"><p class="empty-mark" aria-hidden="true">${icon(filtered ? 'search' : sections[type === 'book' ? 'books' : type === 'record' ? 'records' : 'films'][2])}</p><h2>没有匹配的${word}</h2><p>换个关键词或分类再看看。</p><button type="button" data-clear-filters>清除筛选</button></div></section>`
-      : `<section class="collection-empty"><div class="empty"><p class="empty-mark" aria-hidden="true">${icon(sections[type === 'book' ? 'books' : type === 'record' ? 'records' : 'films'][2])}</p><h2>还没有${word}</h2><p>从豆瓣导入，或让 Agent 帮你收藏第一${unit}。</p>${action('请 AI 收藏','asset','collect',type,'primary')}</div></section>`}${deck}</div>`;
+    return `<div id="results" class="collection-results"><section class="collection-empty"><div class="empty"><p class="empty-mark" aria-hidden="true">${icon('search')}</p><h2>没有匹配的${word}</h2><p>换个关键词或分类再看看。</p><button type="button" data-clear-filters>清除筛选</button></div></section>${deck}</div>`;
   }
   return `<div id="results" class="collection-results"><section class="asset-wall" aria-label="${surface}封面墙">
     <p class="result-count" aria-live="polite"><strong>${found.length}</strong>${found.length !== assets.length ? ' / ' + assets.length : ''} ${unit}${word}</p>
@@ -374,20 +482,33 @@ function assetDetail(asset, onTable = false) {
   const source = /^https:\/\//i.test(asset.metadataSource || '') ? `<a class="button small" target="_blank" rel="noreferrer" href="${esc(asset.metadataSource)}">${icon('external')}资料来源</a>` : '';
   const douban = /^https:\/\//i.test(asset.douban?.url || '') && asset.douban.url !== asset.metadataSource
     ? `<a class="button small" target="_blank" rel="noreferrer" href="${esc(asset.douban.url)}">${icon('external')}豆瓣条目</a>` : '';
-  const note = `<div class="artifact-note" tabindex="0" aria-hidden="true" style="--binding:${shelfColor(asset)}">
+  const note = `<div class="artifact-note" tabindex="-1" aria-hidden="true" inert style="--binding:${shelfColor(asset)}">
     <small>${noteLabel}</small><strong>${esc(asset.title)}</strong>
     ${asset.note ? `<p>${esc(asset.note)}</p>` : '<p>还没有留下笔记。</p>'}
   </div>`;
-  const stage = asset.type === 'film'
-    ? `<div class="tv-set"><div class="tv-screen">${coverArt(asset)}</div><i aria-hidden="true"></i></div>
-       <div class="inserted-tape" aria-hidden="true"><span class="tape-reels"></span><span class="tape-label" style="--binding:${shelfColor(asset)}">${esc(asset.title)}</span></div>`
-    : `<div class="artifact"><div class="artifact-front">${coverArt(asset)}</div></div>
-       ${asset.type === 'record' ? '<div class="deck" aria-hidden="true"><span class="grooved-disc"></span><i></i></div>' : ''}`;
+  let stage;
+  if (asset.type === 'book') {
+    stage = `<div class="book-volume">${note}
+      <div class="book-board"><div class="artifact-front">${coverArt(asset)}</div><div class="endpaper" aria-hidden="true"></div></div>
+      <i class="loose-page" aria-hidden="true"></i>
+    </div>`;
+  } else if (asset.type === 'record') {
+    stage = `<div class="artifact"><span class="sleeve-vinyl" aria-hidden="true"></span><div class="artifact-front">${coverArt(asset)}</div></div>
+      <div class="deck" aria-hidden="true"><span class="grooved-disc"><span class="disc-label">${esc(asset.title)}</span></span><i></i></div>${note}`;
+  } else {
+    stage = `<div class="tv-set"><div class="tv-screen">${coverArt(asset)}</div><i aria-hidden="true"></i>
+      <div class="tape-slot" aria-hidden="true"></div>
+      <div class="inserted-tape" aria-hidden="true"><span class="tape-reels"></span><span class="tape-label" style="--binding:${shelfColor(asset)}">${esc(asset.title)}</span></div>
+    </div>${note}`;
+  }
   dialog(asset.title, `<div class="asset-detail ${asset.type}-detail${onTable ? ' placed' : ''}" data-detail-id="${esc(asset.id)}">
-    <div class="artifact-stage">${stage}${note}</div>
+    <div class="artifact-stage">${stage}</div>
+    <div class="detail-body"><div class="detail-caption">${esc([asset.creator, asset.status, asset.rating ? asset.rating + ' / 5' : ''].filter(Boolean).join('　/　'))}</div>
+    ${asset.note ? `<blockquote class="detail-quote">${esc(asset.note)}</blockquote>` : ''}
     <div class="artifact-actions toolbar">
-      ${button(openLabel,'data-artifact-flip aria-pressed="false"','small primary')}
-      ${asset.type === 'record' ? button(onTable ? '收回封套' : '放上唱机','data-artifact-deck aria-pressed="' + onTable + '"','small') : ''}
+      ${button(openLabel,'data-artifact-flip aria-pressed="false"','small primary', {book:'open-book',record:'records',film:'films'}[asset.type])}
+      ${asset.type === 'record' ? button(onTable ? '收回封套' : '放上唱机','data-artifact-deck aria-pressed="' + onTable + '"','small','records') : ''}
+    </div>
     </div>
     <details class="asset-info"><summary>收藏信息</summary>
       <p class="dim">${esc([asset.creator, asset.category, asset.status, asset.relationship, asset.rating ? asset.rating + ' / 5' : '', asset.pages ? asset.pages + ' 页' : '', asset.douban?.markedAt ? '豆瓣标记于 ' + asset.douban.markedAt : ''].filter(Boolean).join(' · '))}</p>
@@ -396,6 +517,18 @@ function assetDetail(asset, onTable = false) {
     </details>
   </div>`);
   modal.querySelector('[data-artifact-flip]').focus();
+}
+
+function setArtifactSide(detail, type, open) {
+  detail.classList.toggle('revealed', open);
+  const note = detail.querySelector('.artifact-note');
+  note.inert = !open;
+  note.tabIndex = open ? 0 : -1;
+  note.setAttribute('aria-hidden', String(!open));
+  detail.querySelector('.artifact-front')?.setAttribute('aria-hidden', String(open));
+  const control = detail.querySelector('[data-artifact-flip]');
+  control.setAttribute('aria-pressed', String(open));
+  control.lastChild.textContent = objectActions[type][open ? 1 : 0];
 }
 
 function renderMind() {
@@ -419,7 +552,7 @@ function renderInbox() {
       '"><div class="row start"><div><h2>' + esc(item.title) + '</h2><p>' + esc(item.body) + '</p></div><div class="toolbar">' +
       (item.status !== 'info' ? pill(inboxLabels[item.status], item.status === 'pending') : '') +
       (item.status === 'pending' ? action('查看并确认','inbox','review',item.id) + action('拒绝','inbox','reject',item.id,'small danger') : '') +
-      (item.researchId ? researchDownload(item.researchId) : '') +
+      (item.researchId ? action('查看报告','research','open',item.researchId) : '') +
       (!item.readAt ? action('标为已读','inbox','read',item.id) : '') + '</div></div>' + evidence(item.evidence) +
       '<small>' + time(item.createdAt) + (item.readAt ? ' · 已读' : ' · 未读') + '</small></article>').join('') :
     empty('信箱还没有来信','确认请求、主动建议和任务结果都会显示在这里。','inbox')) + '</section>';
@@ -435,7 +568,7 @@ function renderResearch() {
         '</h3>' + pill(researchLabels[item.status]) + '</div>' + (item.error ? '<p class="dim">' + esc(item.error) + '</p>' : '') +
         '<p class="dim">' + item.sources.map(source => esc(source.label)).join(' · ') + '</p><div class="toolbar">' +
         (['queued','running'].includes(item.status) ? action('取消调研','research','cancel',item.id,'small danger') : '') +
-        (item.hasReport ? researchDownload(item.id) : '') + '</div>' +
+        (item.hasReport ? action('查看报告','research','open',item.id) + researchDownload(item.id) : '') + '</div>' +
         (events ? '<details><summary>执行记录（' + item.events.length + '）</summary><div class="runs">' + events + '</div></details>' : '') +
         '</article>';
     }).join('') : '<p class="dim">选择公开来源，让 Agent 查阅资料并把报告送到信箱。</p>') + '</section>';
@@ -447,11 +580,24 @@ const doubanShelves = {
   record: { label:'唱片', unit:'张', path:'records' }
 };
 
-function doubanPanelContent(job) {
+function coverProgress(artwork) {
+  if (!artwork?.total) return '';
+  const remaining = artwork.waiting + artwork.missing;
+  const busy = artwork.pending > 0;
+  const label = busy ? '正在补齐封面' : remaining ? '封面等待补齐' : '封面已补齐';
+  const parts = ['已有 ' + artwork.found + ' / ' + artwork.total + ' 项真实封面'];
+  if (busy) parts.push('正在补齐 ' + artwork.pending + ' 项');
+  if (artwork.waiting) parts.push('待补齐 ' + artwork.waiting + ' 项');
+  if (artwork.missing) parts.push('暂缺 ' + artwork.missing + ' 项');
+  const control = remaining && !busy ? action(artwork.waiting ? '补齐缺失封面' : '重试缺失封面', 'douban', 'artwork', 'refill', 'small') : '';
+  return `<div class="douban-cover-progress"><strong>${label}</strong><span>${parts.join(' · ')}</span>${control ? `<div class="toolbar">${control}</div>` : ''}</div>`;
+}
+
+function doubanPanelContent(job, artwork) {
   if (!job) return `<div class="douban-start">
     <div><h2 tabindex="-1">豆瓣书影音</h2><p>把你的书、电影和唱片标记搬进房间。首次导入时，可能会打开豆瓣登录窗口。</p></div>
-    ${action('用 AI 导入豆瓣','douban','start','','primary')}
-  </div>`;
+    ${action('用 AI 导入豆瓣','douban','start','')}
+  </div>${coverProgress(artwork)}`;
   const { status, progress, result } = job;
   const ongoing = ['queued', 'running', 'waiting'].includes(status);
   const complete = status === 'completed';
@@ -465,8 +611,6 @@ function doubanPanelContent(job) {
     .map(([key,shelf]) => complete
       ? `<a href="#${shelf.path}"><span>${shelf.label}</span><strong>${counts[key]} ${shelf.unit}</strong></a>`
       : `<div${key === progress.current ? ' aria-current="step"' : ''}><span>${shelf.label}</span><strong>${counts[key]} ${shelf.unit}</strong></div>`).join('') : '';
-  const covers = result?.covers;
-  const covering = covers && covers.pending + covers.found + covers.missing > 0;
   const controls = ongoing
     ? (status === 'waiting' ? action('显示豆瓣窗口','douban','show',job.id,'small primary') : '') + action('取消导入','douban','cancel',job.id)
     : complete ? action('再次导入','douban','start','','small') : action('重试导入','douban','retry',job.id,'small primary');
@@ -480,15 +624,13 @@ function doubanPanelContent(job) {
     </div>` : ''}
     ${stats ? `<div class="douban-counts" aria-label="${complete ? '本次新增收藏' : '各类已读取记录'}">${stats}</div>` : ''}
     ${complete && !stats && result.imported ? '<div class="toolbar douban-links"><a href="#books">书架</a><a href="#films">电视柜</a><a href="#records">唱片架</a></div>' : ''}
-    ${covering ? `<div class="douban-cover-progress"><strong>${covers.pending ? '正在补封面' : '封面查找完成'}</strong>
-      <span>已补齐 ${covers.found} 项${covers.pending ? ' · 待查找 ' + covers.pending + ' 项' : ''}${covers.missing ? ' · 暂缺封面 ' + covers.missing + ' 项' : ''}</span>
-      </div>` : ''}
+    ${coverProgress(artwork)}
     ${ongoing ? '<small>完成后会在信箱收到结果。你可以继续聊天或离开工作台。</small>' : ''}`;
 }
 
 function doubanImportPanel() {
   return `<section class="douban-import-panel" id="item-douban-import" aria-label="AI 导入豆瓣">
-    <div data-douban-panel>${doubanPanelContent(state.doubanImports?.[0])}</div>
+    <div data-douban-panel>${doubanPanelContent(state.doubanImports?.[0], state.artwork)}</div>
     <p data-douban-live class="sr-only" aria-live="polite" aria-atomic="true"></p>
   </section>`;
 }
@@ -498,7 +640,7 @@ function updateDoubanPanel() {
   if (!panel) return;
   const job = state.doubanImports?.[0];
   const template = document.createElement('template');
-  template.innerHTML = doubanPanelContent(job);
+  template.innerHTML = doubanPanelContent(job, state.artwork);
   if (panel.innerHTML.trim() === template.innerHTML.trim()) return;
   const focused = panel.contains(document.activeElement) ? document.activeElement : null;
   panel.replaceChildren(template.content);
@@ -513,19 +655,10 @@ function updateDoubanPanel() {
   const announcement = job ? job.message + (progress?.phase === 'read' ? ' 已读 ' + progress.completed + ' 组。' : '') : '';
   if (live.textContent !== announcement) live.textContent = announcement;
 }
-function renderDesk() {
+function renderDeskTasks() {
   const tasks = state.tasks;
-  return heading('desk', '和 Agent 聊聊、查看收藏，或安排稍后运行的任务。', pill(state.modelConfigured ? '已配置模型 API' : '本地规则模式') + '<a class="button" href="#connectors">连接器' + icon('external') + '</a>') +
-    doubanImportPanel() + '<div class="chat-layout"><section class="card chat-box"><h2>和 Agent 对话</h2><div class="messages" role="log">' +
-    (state.chat.length ? state.chat.map(entry => '<article class="bubble ' + entry.role + '"><small>' + (entry.role === 'user' ? '你' : 'Habitat Agent' + (entry.mode === 'fallback' ? ' · 模型暂不可用' : entry.mode === 'model' ? ' · 模型回答' : entry.mode === 'local' ? ' · 本地规则' : '')) +
-      '</small><p>' + esc(entry.text) + '</p>' + evidence(entry.evidence) +
-      (entry.doubanImportId && entry.doubanImportId === state.doubanImports?.[0]?.id ? button('查看导入进度','data-jump-import','small plain') : '') +
-      (entry.proposalId && state.inbox.some(item => item.id === entry.proposalId && item.status === 'pending') ?
-        action('查看收藏预览','inbox','review',entry.proposalId) : '') + '</article>').join('') :
-      '<div class="bubble"><p>你可以问「你对我有什么了解？」、说「收藏一本书《海边的卡夫卡》」，也可以说「记住目标：每月读完一本书」。</p></div>') +
-    '</div><form class="form" data-form="chat"><textarea name="message" aria-label="写给 Agent" placeholder="写给 Agent…" required maxlength="3000"></textarea><div class="toolbar"><button class="primary">发送</button></div></form></section>' +
-    '<section class="card"><div class="row"><h2>后台任务</h2>' + action('创建任务','task','new','','primary small') + '</div><div class="stack task-list">' +
-    (tasks.length ? tasks.map(item => '<article class="card"><div class="row start"><h3>' + esc(item.title) + '</h3>' + pill(taskLabels[item.status]) +
+  return '<section class="card desk-tasks"><div class="row"><h2>后台任务</h2>' + action('创建任务','task','new','','small') + '</div><div class="task-list">' +
+    (tasks.length ? tasks.map(item => '<article><div class="row start"><h3>' + esc(item.title) + '</h3>' + pill(taskLabels[item.status]) +
       '</div><p class="dim">' + (item.trigger === 'new_asset' ? '有新增收藏时运行' : item.interval ? '每 ' + item.interval + ' 分钟' : '单次执行') +
       (item.status === 'scheduled' ? ' · 下次 ' + time(item.nextRun) : '') + '</p><div class="toolbar">' +
       (item.status === 'scheduled' ? action('暂停','tasks','pause',item.id) : '') + (item.status === 'paused' ? action('恢复','tasks','resume',item.id) : '') +
@@ -535,8 +668,101 @@ function renderDesk() {
       '</small><div class="runs">' + (state.runs.filter(run => run.taskId === item.id).map(run =>
         '<p><strong>' + taskLabels[run.status] + '</strong> · ' + time(run.startedAt) + '</p><p>' + esc(run.text) + '</p>' + evidence(run.evidence)).join('') ||
         '<p class="dim">等待首次执行</p>') + '</div></details></article>').join('') : '<p class="dim">设置一次执行时间，关闭网页后也会继续运行。</p>') +
-    '</div></section></div>' + renderResearch();
+    '</div></section>';
 }
+
+function renderDeskQueue() {
+  const research = state.research || [];
+  const inProgress = research.filter(item => ['queued','running','stopping'].includes(item.status));
+  const scheduled = state.tasks.filter(item => item.status === 'scheduled');
+  const pending = state.inbox.filter(item => item.status === 'pending');
+  const importJob = state.doubanImports?.[0];
+  const importing = importJob && ['queued','running','waiting'].includes(importJob.status);
+  const trouble = research.find((item,index) => item.status === 'failed' &&
+    !research.slice(0,index).some(newer => newer.title === item.title && newer.status !== 'cancelled'));
+  const reports = research.filter(item => item.hasReport);
+  const runs = state.runs.filter(run => run.status === 'succeeded');
+  const delivered = [
+    ...reports.map(item => ({ at:item.endedAt, row:deskRow(item.title, (item.references?.length || 0) + ' 个公开来源', action('查看报告','research','open',item.id,'small')) })),
+    ...runs.map(run => ({ at:run.startedAt, row:deskRow(state.tasks.find(task => task.id === run.taskId)?.title || '定时回顾',
+      time(run.startedAt), action('查看结果','task','result',run.id,'small')) }))
+  ].sort((a,b) => String(b.at).localeCompare(String(a.at))).slice(0,4);
+  return `
+    ${pending.length || trouble || importJob?.status === 'waiting' ? `<section class="desk-section" aria-labelledby="desk-decisions">
+      <h2 id="desk-decisions">等你处理</h2>
+      ${pending.slice(0,3).map(item => deskRow(item.title,'收藏预览',action('查看','inbox','review',item.id,'small'))).join('')}
+      ${importJob?.status === 'waiting' ? deskRow('豆瓣导入',importJob.message,button('查看进度','data-jump-import','small')) : ''}
+      ${trouble ? deskRow(trouble.title,trouble.error,action('重新发起','research','retry',trouble.id,'small')) : ''}
+    </section>` : ''}
+    <section class="desk-section" aria-labelledby="desk-working">
+      <h2 id="desk-working">正在进行</h2>
+      ${inProgress.map(item => deskRow(item.title, item.events.at(-1)?.text || researchLabels[item.status],
+        item.status === 'stopping' ? '' : action('取消','research','cancel',item.id,'small'))).join('')}
+      ${scheduled.map(item => deskRow(item.title,'计划于 ' + time(item.nextRun),action('查看安排','task','manage',item.id,'small'))).join('')}
+      ${importing && importJob.status !== 'waiting' ? deskRow('豆瓣导入',importJob.message,button('查看进度','data-jump-import','small')) : ''}
+      ${!inProgress.length && !scheduled.length && (!importing || importJob.status === 'waiting') ? '<p class="desk-empty">当前没有在做的事。</p>' : ''}
+    </section>
+    <section class="desk-section" aria-labelledby="desk-delivered">
+      <h2 id="desk-delivered">最近交付</h2>
+      ${delivered.length ? delivered.map(item => item.row).join('') : '<p class="desk-empty">完成后的报告和回顾会出现在这里。</p>'}
+    </section>`;
+}
+
+function deskRow(title, meta, control) {
+  return `<article class="desk-row"><div><h3>${esc(title)}</h3>${meta ? `<p>${esc(meta)}</p>` : ''}</div>${control}</article>`;
+}
+
+function revealDeskSection(id) {
+  const section = document.getElementById(id);
+  if (!section) return;
+  const details = section.closest('details');
+  if (details) details.open = true;
+  section.scrollIntoView({block:'nearest'});
+  (section.querySelector('summary,h2') || section).focus({preventScroll:true});
+}
+
+function renderDesk() {
+  const followup = state.research?.find(item => item.id === followupResearchId);
+  return `<div class="agent-desk">
+    <div class="desk-main">
+      <header class="desk-heading"><h1>想交给我什么？</h1></header>
+      <section class="chat-box" aria-label="委托 Agent">
+        <form class="form desk-composer" data-form="chat">
+          ${followup ? `<div class="desk-context"><span>关于「${esc(followup.title)}」</span>${button('结束追问','data-clear-research','small plain')}</div>` : ''}
+          <textarea name="message" aria-label="写给 Agent" placeholder="${followup ? '想继续了解什么？' : '描述你想达成的事，或问我一个问题…'}" required maxlength="3000"></textarea>
+          <div class="desk-send"><button type="submit" class="primary">发送 ${icon('arrow-up')}</button></div>
+          <p data-chat-status role="status" class="chat-status" hidden>正在处理你的请求…</p>
+        </form>
+        ${!followup ? `<div class="desk-shortcuts">
+          ${action('开始调研','research','new','','small')}
+          ${action('安排定时回顾','task','new','','small')}
+        </div>` : ''}
+      </section>
+    </div>
+    <aside class="desk-side">
+      <div data-desk-queue>${renderDeskQueue()}</div>
+      <div class="desk-utilities">
+        <details id="desk-research-history"><summary>调研记录</summary>${renderResearch()}</details>
+        <details id="desk-task-history"><summary>定时回顾记录</summary>${renderDeskTasks()}</details>
+        <details id="desk-personal-data"${state.doubanImports?.some(job => ['queued','running','waiting'].includes(job.status)) ? ' open' : ''}><summary>个人资料与连接</summary>
+          <a class="button small plain" href="#connectors">管理连接器 ${icon('external')}</a>${doubanImportPanel()}
+        </details>
+      </div>
+    </aside>
+    <section class="desk-conversation" aria-labelledby="desk-chat">
+      <h2 id="desk-chat">对话记录</h2>
+      <div class="messages" role="log">${state.chat.length ? state.chat.map(entry => `<article class="bubble ${entry.role}">
+        <small>${entry.role === 'user' ? '你' : 'Habitat' + (entry.mode === 'fallback' ? ' · 模型暂不可用' : '')}</small>
+        <p>${esc(entry.text)}</p>${evidence(entry.evidence)}
+        ${entry.researchId && entry.role === 'agent' ? action('打开关联报告','research','open',entry.researchId,'small plain') : ''}
+        ${entry.doubanImportId && entry.doubanImportId === state.doubanImports?.[0]?.id ? button('查看导入进度','data-jump-import','small plain') : ''}
+        ${entry.proposalId && state.inbox.some(item => item.id === entry.proposalId && item.status === 'pending') ?
+          action('查看收藏预览','inbox','review',entry.proposalId) : ''}
+      </article>`).join('') : '<p class="desk-empty">发出第一条委托后，对话会留在这里。</p>'}</div>
+    </section>
+  </div>`;
+}
+
 function renderSettings() {
   return heading('settings', '管理信箱通知和你的本地数据。') +
     '<div class="stack settings-stack"><section class="card"><div class="row"><h2>连接器</h2><a class="button small" href="#connectors">管理连接</a></div><p class="dim">配置 Notion、Gmail 或自定义 MCP 服务。</p></section>' +
@@ -665,20 +891,25 @@ function render() {
   if (!state) return;
   deferredDeskRender = false;
   const key = page();
-  const expanded = Array.from(main.querySelectorAll('details'), detail => detail.open);
+  const currentSearch = main.querySelector('#search');
+  const position = collections[key] && lastRenderedPage === key && currentSearch?.value === query
+    ? readCollectionPosition() : null;
+  const expanded = new Map(Array.from(main.querySelectorAll('.desk-utilities > details'), detail => [detail.id,detail.open]));
   const chatInput = main.querySelector('.chat-box [name="message"]');
   const chatDraft = chatInput?.value;
   const chatFocused = chatInput && document.activeElement === chatInput;
   renderNav();
   document.body.dataset.view = key;
+  const oldStage = main.querySelector('.room-exhibit .webgl-room');
+  if (oldStage && sceneView && !oldStage.classList.contains('editing')) overviewOrbit = sceneView.orbit;
   sceneView?.detach();
   sceneView = undefined;
   main.innerHTML = views[key](key);
-  if (key === 'room') {
-    const host = main.querySelector('.scene');
-    if (lastRenderedPage && lastRenderedPage !== 'room') host.classList.add('returning');
-    attachRoom(host);
-  }
+  watchShelf();
+  if (position) restoreCollectionPosition(position);
+  const host = main.querySelector('.scene');
+  const roomReady = host ? attachRoom(host, collections[key] ? key : undefined) : undefined;
+  if (key === 'room' && lastRenderedPage && lastRenderedPage !== 'room' && !collections[lastRenderedPage]) host.classList.add('returning');
   lastRenderedPage = key;
   document.title = sections[key][0] + ' · Habitat';
   const settingsButton = document.querySelector('.settings-link');
@@ -691,14 +922,19 @@ function render() {
     messages.scrollTop = messages.scrollHeight;
     const composer = main.querySelector('[name="message"]');
     if (chatDraft) composer.value = chatDraft;
-    if (chatFocused) composer.focus({ preventScroll:true });
-    main.querySelectorAll('details').forEach((detail, index) => { detail.open = Boolean(expanded[index]); });
+    if (chatFocused || focusDeskComposer) composer.focus({ preventScroll:true });
+    focusDeskComposer = false;
+    main.querySelectorAll('.desk-utilities > details').forEach(detail => {
+      if (expanded.has(detail.id)) detail.open ||= expanded.get(detail.id);
+    });
   }
+  return roomReady;
 }
 
 function dialog(title, body) {
   modal.setAttribute('aria-labelledby', 'dialog-title');
-  modal.innerHTML = '<div class="row dialog-head"><h2 id="dialog-title">' + esc(title) + '</h2>' + button('关闭','data-close','plain small') + '</div>' + body;
+  modal.innerHTML = `<div class="row dialog-head"><h2 id="dialog-title">${esc(title)}</h2>
+    <button type="button" class="dialog-dismiss" data-close aria-label="关闭" title="关闭">${icon('close')}</button></div>${body}`;
   if (!modal.open) modal.showModal();
 }
 const submit = label => '<div class="toolbar"><button class="primary">' + esc(label) + '</button></div>';
@@ -876,13 +1112,63 @@ function localDate(instant) {
   const date = new Date(instant);
   return new Date(instant - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 }
-function researchForm() {
-  dialog('新建公开资料调研', '<form class="form" data-form="research"><label>调研问题<input name="title" required maxlength="160" ' +
-    'placeholder="例如 三个数字书架产品怎么展示个人收藏？"></label><fieldset><legend>允许阅读的公开来源</legend>' +
-    state.researchSources.map((source,index) => '<label class="check"><input type="checkbox" name="source" value="' +
-      esc(source.id) + '"' + (index < 3 ? ' checked' : '') + '> ' + esc(source.label) + '</label>').join('') +
-    '</fieldset><label class="check"><input name="authorized" type="checkbox" required>允许读取所选公开网页，并将调研问题和网页内容发给模型</label>' +
-    submit('开始调研') + '</form>');
+function researchForm(title = '', previous, fromComposer = false) {
+  if (!state.researchConfigured) {
+    dialog('启用公开资料调研', '<p>调研需要配置模型 API，并运行 Habitat 的后台进程。</p><a class="button" href="#settings">打开设置</a>');
+    return;
+  }
+  const selected = previous?.assetId && state.assets.find(asset => asset.id === previous.assetId);
+  dialog('新建公开资料调研', `<form class="form" data-form="research"${fromComposer ? ' data-from-composer' : ''}>
+    <label>调研问题<textarea name="title" required maxlength="160" placeholder="例如 三个数字书架产品怎么展示个人收藏？">${esc(title)}</textarea></label>
+    <fieldset><legend>允许阅读的公开来源</legend>
+      ${state.researchSources.map((source,index) => `<label class="check"><input type="checkbox" name="source" value="${esc(source.id)}"
+        ${(previous ? previous.sources.some(item => item.id === source.id) : index < 3) ? 'checked' : ''}> ${esc(source.label)}</label>`).join('')}
+    </fieldset>
+    ${state.assets.length ? `<details${selected ? ' open' : ''}><summary>带上一条收藏</summary>
+      <label>按标题找收藏<input type="search" data-find-research-asset value="${esc(selected?.title)}"></label>
+      <div class="research-assets" data-research-assets>${researchAssets(selected?.title || '', selected?.id)}</div>
+    </details>` : ''}
+    <label class="check"><input name="authorized" type="checkbox" required>允许读取所选公开网页，并把问题、网页内容和选中的收藏片段发给模型</label>
+    ${submit('开始调研')}</form>`);
+}
+function researchAssets(query, selectedId) {
+  const term = query.trim().toLowerCase();
+  if (!term) return '';
+  const assets = state.assets.filter(asset => asset.title.toLowerCase().includes(term)).slice(0,5);
+  if (!assets.length) return '<p class="dim">没有匹配的收藏。</p>';
+  return '<label class="check"><input type="radio" name="assetId" value=""' + (!selectedId ? ' checked' : '') + '>不带收藏</label>' +
+    assets.map(asset => `<label class="check"><input type="radio" name="assetId" value="${esc(asset.id)}"${asset.id === selectedId ? ' checked' : ''}>
+      <span>${esc(asset.title)}${asset.creator ? ' · ' + esc(asset.creator) : ''}${asset.note ? `<small>${esc(asset.note.slice(0,1200))}</small>` : ''}</span></label>`).join('');
+}
+function reportContent(markdown) {
+  return markdown.trim().split(/\r?\n/).map(line => {
+    const heading = /^#{1,6}\s+(.+)$/.exec(line);
+    if (heading) return '<h3>' + esc(heading[1]) + '</h3>';
+    return line.trim() ? '<p>' + esc(line) + '</p>' : '';
+  }).join('');
+}
+async function openResearchReport(item) {
+  if (!item) return;
+  if (!item.hasReport) {
+    dialog(item.title,'<p>' + esc(item.error || researchLabels[item.status]) + '</p>');
+    return;
+  }
+  const sources = (item.references || []).filter(source => /^https:\/\//i.test(source.url));
+  const asset = state.assets.find(entry => entry.id === item.assetId);
+  dialog(item.title, `<div class="desk-report" data-report-id="${esc(item.id)}"><p role="status">正在读取报告…</p></div>
+    <div class="toolbar report-actions">${action('继续追问','research','followup',item.id,'small primary')}${researchDownload(item.id)}</div>`);
+  const preview = modal.querySelector('[data-report-id]');
+  try {
+    const response = await fetch('/api/research/' + encodeURIComponent(item.id) + '/report');
+    if (!response.ok) throw new Error();
+    const report = await response.text();
+    if (modal.open && preview.isConnected) preview.innerHTML = reportContent(report.split(/\n\n## 核验来源\n/)[0]) + (sources.length ?
+      '<h3>核验来源</h3><ul>' + sources.map(source => '<li><a target="_blank" rel="noreferrer" href="' + esc(source.url) + '">' + esc(source.label) + '</a></li>').join('') + '</ul>' : '') +
+      (asset && report.includes('[我的收藏]') ? evidence([{type:'asset',id:asset.id,label:asset.title}]) : '') +
+      (item.sources.length > sources.length ? '<p class="dim">部分已选网页无法读取，下载版包含详细说明。</p>' : '');
+  } catch {
+    if (preview.isConnected) preview.textContent = '报告暂时无法打开，请稍后重试。';
+  }
 }
 function taskForm() {
   const goals = state.mind.filter(item => !item.deletedAt && item.category === '目标' && item.status !== 'pending');
@@ -914,6 +1200,7 @@ async function clickAction(element) {
     if (verb === 'cancel') return mutate('douban/cancel', { id }, '已取消豆瓣导入');
     if (verb === 'retry') return mutate('douban/retry', { id });
     if (verb === 'show') return mutate('douban/show', { id }, '正在显示豆瓣窗口', false);
+    if (verb === 'artwork') return mutate('douban/artwork', { action:'refill' }, '已开始补齐封面');
     if (verb === 'start') {
       element.disabled = true;
       try { return await mutate('chat', { message:doubanCommand }); }
@@ -936,10 +1223,28 @@ async function clickAction(element) {
   }
   if (kind === 'research') {
     if (verb === 'new') return researchForm();
-    await mutate('research', { id, action:'cancel' }, '已请求停止调研');
+    const job = state.research?.find(item => item.id === id);
+    if (!job) return;
+    if (verb === 'retry') return researchForm(job.title,job);
+    if (verb === 'open') return openResearchReport(job);
+    if (verb === 'followup') {
+      followupResearchId = job.id;
+      focusDeskComposer = true;
+      modal.close();
+      if (page() === 'desk') render();
+      else location.hash = 'desk';
+      return;
+    }
+    if (verb === 'cancel') await mutate('research', { id, action:'cancel' }, '已请求停止调研');
     return;
   }
-  if (kind === 'task') return taskForm();
+  if (kind === 'task') {
+    if (verb === 'new') return taskForm();
+    if (verb === 'manage') return revealDeskSection('desk-task-history');
+    const run = state.runs.find(item => item.id === id);
+    if (run) dialog('回顾结果','<div class="desk-report"><p>' + esc(run.text) + '</p>' + evidence(run.evidence) + '</div>');
+    return;
+  }
   if (kind === 'tasks') await mutate('tasks', { id, action: verb }, '任务状态已更新');
   if (kind === 'inbox') {
     if (verb === 'review' || verb === 'edit') {
@@ -987,14 +1292,22 @@ async function checkModel(element) {
   }
 }
 document.addEventListener('click', async event => {
+  const link = event.target.closest('.room-chip, #nav a');
+  if (link && page() === 'room' && !draftRoom && collections[link.hash.slice(1)] &&
+      !event.defaultPrevented && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    event.preventDefault();
+    enterRoomObject(link.hash.slice(1));
+    return;
+  }
   const element = event.target.closest('button');
   if (!element || !state) return;
   const data = element.dataset;
   if ('close' in data) modal.close();
-  if ('jumpImport' in data) {
-    const panel = main.querySelector('#item-douban-import');
-    panel?.scrollIntoView({ block:'start' });
-    panel?.querySelector('h2')?.focus({ preventScroll:true });
+  if ('jumpImport' in data) revealDeskSection('item-douban-import');
+  if ('clearResearch' in data) {
+    followupResearchId = undefined;
+    focusDeskComposer = true;
+    render();
   }
   if (data.go) location.hash = data.go;
   if (data.action) await clickAction(element);
@@ -1010,10 +1323,21 @@ document.addEventListener('click', async event => {
     form.querySelector('#metadata').textContent = '已填入公开资料，请确认名称与版本。';
   }
   if (data.furniture) enterRoomObject(data.furniture);
-  if (data.shelfStep) main.querySelector('.shelf-track').scrollBy({left:Number(data.shelfStep)*270,behavior:reducedMotion.matches?'instant':'smooth'});
+  if (data.shelfStep) {
+    const track = element.closest('.collection-exhibit').querySelector('.shelf-track');
+    const first = track.firstElementChild;
+    const step = first.offsetWidth + (parseFloat(getComputedStyle(track).columnGap) || 0);
+    const visible = Math.max(1,Math.floor(track.clientWidth / step));
+    track.scrollBy({left:Number(data.shelfStep)*step*visible,behavior:reducedMotion.matches?'instant':'smooth'});
+  }
   if (data.collectionView && collections[page()]) {
+    const oldTab = element.parentElement.querySelector('[aria-pressed="true"]');
+    if (oldTab === element) return;
+    const distance = oldTab.offsetLeft - element.offsetLeft;
     setCollectionView(collections[page()].type, data.collectionView);
     render();
+    if (!reducedMotion.matches) main.querySelector('.switch-thumb')?.animate(
+      [{ translate:distance + 'px 0' }, { translate:'0 0' }], { duration:220, easing:'cubic-bezier(.2,.8,.2,1)' });
     main.querySelector('[data-collection-view="' + data.collectionView + '"]')?.focus({ preventScroll:true });
     return;
   }
@@ -1031,46 +1355,52 @@ document.addEventListener('click', async event => {
     main.querySelector('[data-arrange-books]').focus({ preventScroll:true });
   }
   if ('turnBook' in data) turnShelfBook();
-  if (data.assetOpen && !suppressShelfClick) {
+  if ((data.assetOpen || data.featureOpen) && !suppressShelfClick) {
     if (arrangingBooks && element.matches('.shelf-book')) {
       selectShelfBook(data.assetOpen);
       return;
     }
-    const asset = state.assets.find(item => item.id === data.assetOpen);
+    const asset = state.assets.find(item => item.id === (data.assetOpen || data.featureOpen));
     if (asset) assetDetail(asset, recordOnDeck === asset.id);
   }
   if ('artifactFlip' in data) {
     const detail = element.closest('.asset-detail');
     const asset = state.assets.find(item => item.id === detail.dataset.detailId);
-    const nowTurned = detail.classList.toggle('revealed');
-    detail.querySelector('.artifact-note').setAttribute('aria-hidden', String(!nowTurned));
-    detail.querySelector('.artifact-front')?.setAttribute('aria-hidden', String(nowTurned));
-    element.setAttribute('aria-pressed', String(nowTurned));
-    element.textContent = objectActions[asset.type][nowTurned ? 1 : 0];
+    setArtifactSide(detail, asset.type, !detail.classList.contains('revealed'));
   }
   if ('artifactDeck' in data) {
     const detail=element.closest('.asset-detail');
+    if (detail.classList.contains('revealed')) setArtifactSide(detail, 'record', false);
     const loaded=detail.classList.toggle('placed');
     recordOnDeck=loaded ? detail.dataset.detailId : undefined;
     element.setAttribute('aria-pressed',String(loaded));
-    element.textContent=loaded?'收回封套':'放上唱机';
+    element.lastChild.textContent=loaded?'收回封套':'放上唱机';
     render();
   }
+  if (data.room === 'reset') sceneView?.setOrbit(0);
   if (data.room === 'light') {
     night = !night;
+    document.body.dataset.lighting = night ? 'night' : 'day';
     element.setAttribute('aria-pressed',String(night));
-    element.innerHTML = night ? '<span aria-hidden="true">☾</span> 夜间' : '<span aria-hidden="true">☼</span> 日间';
+    element.innerHTML = `${icon(night ? 'moon' : 'sun')}<span>${night ? '夜间' : '日间'}</span>`;
     main.querySelector('.scene').classList.toggle('night',night);
     sceneView?.applyLight(night);
     sceneView?.draw();
   }
-  if (data.room === 'edit') { draftRoom = structuredClone(state.room); render(); }
-  if (data.room === 'cancel') { draftRoom = null; render(); }
-  if (data.room === 'save' && await mutate('room', draftRoom, '布局已保存', false)) { draftRoom = null; render(); }
+  if (data.room === 'edit') {
+    draftRoom = structuredClone(state.room);
+    render();
+    main.querySelector('[data-room="cancel"]').focus({ preventScroll:true });
+  }
+  if (data.room === 'cancel' || (data.room === 'save' && await mutate('room', draftRoom, '布局已保存', false))) {
+    draftRoom = null;
+    render();
+    main.querySelector('[data-room="edit"]').focus({ preventScroll:true });
+  }
 });
 
 function markFurniture(key) {
-  const scene = main.querySelector('.scene');
+  const scene = main.querySelector('.room-exhibit .scene');
   if (!scene) return;
   scene.classList.toggle('furniture-hit',Boolean(key));
   for (const hotspot of scene.querySelectorAll('[data-furniture]')) {
@@ -1078,14 +1408,22 @@ function markFurniture(key) {
   }
 }
 main.addEventListener('pointermove', event => {
-  if (draftRoom) return;
-  const scene = event.target.closest('.scene');
+  if (draftRoom || orbitDrag?.moved || entering) return;
+  const scene = event.target.closest('.room-exhibit .scene');
   const button = event.target.closest('[data-furniture]');
-  markFurniture(button?.dataset.furniture || (scene ? sceneView?.pick(event.clientX,event.clientY) : ''));
+  const link = event.target.closest('.room-chip');
+  markFurniture(button?.dataset.furniture || link?.hash.slice(1) || (scene ? sceneView?.pick(event.clientX,event.clientY) : ''));
 });
 main.addEventListener('pointerleave', () => markFurniture(''));
+main.addEventListener('focusin', event => {
+  const link = event.target.closest('.room-chip');
+  if (link) markFurniture(link.hash.slice(1));
+});
+main.addEventListener('focusout', event => {
+  if (event.target.closest('.room-chip')) markFurniture('');
+});
 main.addEventListener('click', event => {
-  if (draftRoom || !event.target.closest('.scene') || event.target.closest('button')) return;
+  if (draftRoom || orbitDrag?.moved || !event.target.closest('.room-exhibit .scene') || event.target.closest('button')) return;
   enterRoomObject(sceneView?.pick(event.clientX,event.clientY));
 });
 
@@ -1104,13 +1442,20 @@ document.addEventListener('submit', async event => {
     if (await connectorRequest({ ...fields,id,type,action:'save',clearToken:fields.clearToken === 'on' },button)) modal.close();
     return;
   }
+  const researchPrompt = kind === 'chat' && !followupResearchId
+    ? /^(?:(?:请|麻烦)\s*)?(?:帮我\s*)?调研[：:\s]*(.+)$/s.exec(fields.message.trim()) : null;
+  if (researchPrompt) return researchForm(researchPrompt[1],undefined,true);
   button.disabled = true;
   let saved;
   const message = fields.message;
   if (kind === 'chat') {
+    form.querySelector('[data-chat-status]').hidden = false;
     form.elements.message.value = '';
-    saved = await mutate('chat', fields);
-    if (!saved) form.elements.message.value = message;
+    saved = await mutate('chat', { ...fields, researchId:followupResearchId });
+    if (!saved && form.isConnected) {
+      form.elements.message.value = message;
+      form.querySelector('[data-chat-status]').hidden = true;
+    }
     main.querySelector('[name="message"]')?.focus();
   }
   if (kind === 'settings') saved = await mutate('settings', { ...fields, proactive: fields.proactive === 'on' }, '通知设置已保存');
@@ -1120,8 +1465,14 @@ document.addEventListener('submit', async event => {
   if (kind === 'asset') saved = inbox ? await mutate('inbox', { id: inbox, action: 'accept', fields }, '请求已确认') :
     await mutate('assets', { ...fields, id, type }, '收藏已保存');
   if (kind === 'mind') saved = await mutate('mind', { ...fields, id, action:'correct' }, '认知已保存');
-  if (kind === 'research') saved = await mutate('research', { title:fields.title,
-    sources:new FormData(form).getAll('source'), authorized:fields.authorized === 'on' }, '调研已加入队列');
+  if (kind === 'research') {
+    saved = await mutate('research', { title:fields.title, assetId:fields.assetId,
+      sources:new FormData(form).getAll('source'), authorized:fields.authorized === 'on' }, '调研已加入队列');
+    if (saved && 'fromComposer' in form.dataset) {
+      const composer = main.querySelector('[name="message"]');
+      if (composer) composer.value = '';
+    }
+  }
   if (kind === 'task') saved = await mutate('tasks', { ...fields, nextRun: new Date(fields.nextRun).toISOString(),
     authorized: fields.authorized === 'on' }, '任务已创建');
   if (saved && modal.contains(form)) modal.close();
@@ -1130,14 +1481,24 @@ document.addEventListener('submit', async event => {
 
 function filterResults() {
   const template = document.createElement('template');
-  template.innerHTML = renderAssets(page());
+  template.innerHTML = renderCollectionBody(page());
   const fresh = template.content.querySelector('#results');
   const current = main.querySelector('#results');
   if (!fresh || !current) return;
   current.replaceWith(fresh);
+  watchShelf();
 }
+document.addEventListener('keydown', event => {
+  if (event.key !== '/' || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
+      modal.open || event.target.closest('input,textarea,select,[contenteditable=true]')) return;
+  const search = main.querySelector('#search');
+  if (search) { event.preventDefault(); search.focus(); }
+});
 document.addEventListener('input', event => {
   if (event.target.id === 'search') { query = event.target.value; filterResults(); }
+  if (event.target.matches('[data-find-research-asset]')) {
+    event.target.form.querySelector('[data-research-assets]').innerHTML = researchAssets(event.target.value);
+  }
 });
 document.addEventListener('change', event => {
   const input = event.target;
@@ -1164,9 +1525,9 @@ function selectShelfBook(id) {
   document.getElementById('item-' + id)?.focus({ preventScroll:true });
 }
 
-async function placeBook(id, row, slot, faceOut) {
+async function placeBook(id, row, slot, faceOut, beforeId) {
   if (loading) return;
-  if (await mutate('bookshelf', { id, row, slot, faceOut }, '摆放已保存', false) && page() === 'books') {
+  if (await mutate('bookshelf', { id, row, slot, faceOut, beforeId }, '摆放已保存', false) && page() === 'books') {
     if (arrangingBooks) selectShelfBook(id);
     else render();
   }
@@ -1208,7 +1569,7 @@ main.addEventListener('pointerdown', event => {
   if (!arrangingBooks || !element || !event.isPrimary || event.button !== 0 || loading) return;
   const books = arrangeBooks(state.assets, state.bookshelf);
   const book = books.find(item => item.asset.id === element.dataset.assetOpen);
-  bookDrag = { element, book, books, pointer:event.pointerId, x:event.clientX, y:event.clientY };
+  bookDrag = { element, book, books, originals:new Set(books), pointer:event.pointerId, x:event.clientX, y:event.clientY };
 });
 
 window.addEventListener('pointermove', event => {
@@ -1239,6 +1600,8 @@ window.addEventListener('pointermove', event => {
   moving.ghost.style.left = event.clientX - moving.offsetX + 'px';
   moving.ghost.style.top = event.clientY - moving.offsetY + 'px';
   const surface = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-book-row]');
+  moving.preview?.forEach(element => element.style.removeProperty('translate'));
+  moving.preview = [];
   if (!surface) {
     moving.marker.remove();
     moving.destination = undefined;
@@ -1246,12 +1609,34 @@ window.addEventListener('pointermove', event => {
   }
   const { asset, faceOut } = moving.book;
   const span = bookSpan(faceOut);
-  const { row, slot } = shelfTarget(surface, event.clientX, span, moving.offsetX);
-  const valid = fitsOnShelf(moving.books, asset.id, row, slot, faceOut);
-  moving.marker.style.gridColumn = (slot + 1) + ' / span ' + span;
+  const box = surface.getBoundingClientRect();
+  const unit = box.width / shelfSlots;
+  const cursor = (event.clientX - box.left) / unit;
+  const row = Number(surface.dataset.bookRow);
+  const seam = moving.books.find(book => book.row === row && book.asset.id !== asset.id &&
+    Math.abs(cursor - book.slot) <= .25);
+  const slot = seam?.slot ?? shelfTarget(surface, event.clientX, span, moving.offsetX).slot;
+  const valid = Boolean(seam) || fitsOnShelf(moving.books, asset.id, row, slot, faceOut);
+  if (seam) {
+    const shifted = insertBefore(moving.books, asset.id, seam.asset.id);
+    for (const book of shifted) {
+      if (book.asset.id === asset.id || moving.originals.has(book)) continue;
+      const node = document.getElementById('item-' + book.asset.id);
+      if (!node) continue;
+      const oldSurface = node.closest('[data-book-row]');
+      const oldSlot = Number(node.style.getPropertyValue('--slot')) - 1;
+      if (oldSlot === book.slot && Number(oldSurface.dataset.bookRow) === book.row) continue;
+      const newSurface = main.querySelector('[data-book-row="' + book.row + '"]');
+      if (!newSurface) continue;
+      const from = oldSurface.getBoundingClientRect(), to = newSurface.getBoundingClientRect();
+      node.style.translate = (to.left - from.left + book.slot * to.width / shelfSlots - oldSlot * from.width / shelfSlots) + 'px ' + (to.bottom - from.bottom) + 'px';
+      moving.preview.push(node);
+    }
+  }
+  moving.marker.style.gridColumn = (slot + 1) + ' / span ' + Math.min(span,shelfSlots-slot);
   moving.marker.classList.toggle('blocked', !valid);
   surface.append(moving.marker);
-  moving.destination = { row, slot, valid };
+  moving.destination = { row, slot, valid, beforeId:seam?.asset.id };
 });
 
 function finishBookDrag(event) {
@@ -1259,15 +1644,16 @@ function finishBookDrag(event) {
   const moving = bookDrag;
   bookDrag = undefined;
   if (!moving.ghost) return;
+  moving.preview?.forEach(element => element.style.removeProperty('translate'));
   moving.ghost.remove();
   moving.marker.remove();
   moving.element.classList.remove('being-moved');
   setTimeout(() => { suppressShelfClick = false; });
   if (event.type !== 'pointerup' || !moving.destination || !arrangingBooks) return;
-  const { row, slot, valid } = moving.destination;
+  const { row, slot, valid, beforeId } = moving.destination;
   if (!valid) return tell('这里空间不足，请换一个位置');
   if (row !== moving.book.row || slot !== moving.book.slot) {
-    void placeBook(moving.book.asset.id, row, slot, moving.book.faceOut);
+    void placeBook(moving.book.asset.id, row, slot, moving.book.faceOut, beforeId);
   }
 }
 window.addEventListener('pointerup', finishBookDrag);
@@ -1304,12 +1690,17 @@ function position(element, x, y) {
   sceneView?.draw();
 }
 let drag;
+let orbitDrag;
 main.addEventListener('pointerdown', event => {
   const track = event.target.closest('.record-track, .film-track');
   if (track && event.pointerType === 'mouse' && event.button === 0) {
     shelfDrag = { track, pointer: event.pointerId, x: event.clientX, scroll: track.scrollLeft };
   }
   const element = event.target.closest('[data-furniture]');
+  const scene = event.target.closest('.room-exhibit .webgl-room');
+  if (!draftRoom && !entering && sceneView && scene && !element && event.button === 0 && event.isPrimary) {
+    orbitDrag = {scene, pointer:event.pointerId, x:event.clientX, angle:sceneView.orbit, moved:false};
+  }
   if (!draftRoom || !element || event.button !== 0) return;
   const item = draftRoom.furniture.find(entry => entry.key === element.dataset.furniture);
   const box = element.closest('.scene').getBoundingClientRect();
@@ -1317,6 +1708,16 @@ main.addEventListener('pointerdown', event => {
   element.setPointerCapture(event.pointerId);
 });
 main.addEventListener('pointermove', event => {
+  if (orbitDrag?.pointer === event.pointerId && orbitDrag.scene.isConnected && sceneView && !entering) {
+    const distance = event.clientX - orbitDrag.x;
+    if (!orbitDrag.moved && Math.abs(distance) > 7) {
+      orbitDrag.moved = true;
+      orbitDrag.scene.setPointerCapture(event.pointerId);
+      markFurniture('');
+      orbitDrag.scene.classList.add('orbiting');
+    }
+    if (orbitDrag.moved) sceneView.setOrbit(orbitDrag.angle - distance * .0035);
+  }
   if (shelfDrag?.pointer === event.pointerId) {
     const distance = event.clientX - shelfDrag.x;
     if (Math.abs(distance)>6 && !suppressShelfClick) {
@@ -1339,6 +1740,14 @@ function releaseShelf(event) {
 }
 window.addEventListener('pointerup',releaseShelf);
 window.addEventListener('pointercancel',releaseShelf);
+function releaseOrbit(event) {
+  if (orbitDrag?.pointer !== event.pointerId) return;
+  const ended = orbitDrag;
+  ended.scene.classList.remove('orbiting');
+  setTimeout(() => { if (orbitDrag === ended) orbitDrag = null; });
+}
+window.addEventListener('pointerup',releaseOrbit);
+window.addEventListener('pointercancel',releaseOrbit);
 main.addEventListener('keydown', event => {
   const element = event.target.closest('[data-furniture]');
   const movement = { ArrowLeft:[-3,0], ArrowRight:[3,0], ArrowUp:[0,-3], ArrowDown:[0,3] }[event.key];
@@ -1348,13 +1757,17 @@ main.addEventListener('keydown', event => {
   position(element, item.x + movement[0], item.y + movement[1]);
 });
 function go() {
+  const key = page();
+  const target = location.hash.split('/')[1];
+  if (collections[lastRenderedPage]) collectionPositions.set(lastRenderedPage,readCollectionPosition());
+  const position = target ? undefined : collectionPositions.get(key);
   draftRoom = null;
   arrangingBooks = false;
   selectedBook = undefined;
-  query = '';
-  category = '';
+  query = position?.query ?? '';
+  category = position?.category ?? '';
   if (modal.open) modal.close();
-  render();
+  const roomReady = render();
   if (page() === 'connectors') {
     const current = new URL(location.href);
     const outcome = current.searchParams.get('connection');
@@ -1366,20 +1779,47 @@ function go() {
     }
     loadConnectors();
   }
-  const target = location.hash.split('/')[1];
   if (target) {
-    document.getElementById('item-' + target)?.scrollIntoView({ block: 'center', inline: 'center' });
+    if (key === 'desk' && target === 'douban-import') revealDeskSection('item-douban-import');
+    else document.getElementById('item-' + target)?.scrollIntoView({ block: 'center', inline: 'center' });
     if (Object.hasOwn(collections,page())) {
       const asset=state.assets.find(item=>item.id===target);
       if (asset) assetDetail(asset, recordOnDeck === asset.id);
     }
   }
+  else if (position) restoreCollectionPosition(position);
   else window.scrollTo(0, 0);
+  return roomReady;
 }
-window.addEventListener('hashchange', go);
+history.scrollRestoration = 'manual';
+window.addEventListener('hashchange', () => {
+  arrivalTransition?.skipTransition();
+  const destination = location.hash;
+  const fromFurniture = arrivalCollection === page();
+  arrivalCollection = undefined;
+  const wasInRoom = lastRenderedPage === 'room' || collections[lastRenderedPage];
+  const staysInRoom = page() === 'room' || collections[page()];
+  if (!fromFurniture && !(wasInRoom && staysInRoom && !destination.includes('/'))) { go(); return; }
+  const leaving = lastRenderedPage;
+  const arrive = async () => {
+    if (location.hash !== destination) return;
+    await go();
+    if (location.hash !== destination) return;
+    const returned = page() === 'room' && collections[leaving];
+    const entry = returned && (main.querySelector('[data-furniture="' + leaving + '"]') ||
+      main.querySelector('.room-chip[href="#' + leaving + '"]'));
+    (entry || main).focus({preventScroll:true});
+  };
+  if (reducedMotion.matches || !document.startViewTransition) { arrive(); return; }
+  const transition = document.startViewTransition(arrive);
+  arrivalTransition = transition;
+  transition.finished.finally(() => {
+    if (arrivalTransition === transition) arrivalTransition = undefined;
+  });
+});
 window.addEventListener('focus', sync);
 async function sync() {
-  if (loading || syncing || draftRoom || arrangingBooks || modal.open || document.hidden) return;
+  if (loading || syncing || entering || arrivalTransition || draftRoom || arrangingBooks || modal.open || document.hidden) return;
   const editing = () => {
     const focused = main.querySelector('input:focus, textarea:focus, select:focus');
     return focused && !focused.matches('.chat-box [name="message"]');
@@ -1389,10 +1829,10 @@ async function sync() {
   const previous = state;
   try {
     const latest = await request('/api/state');
-    if (loading || state !== previous || draftRoom || modal.open || editing()) return;
+    if (loading || entering || arrivalTransition || state !== previous || draftRoom || modal.open || editing()) return;
     if (page() === 'desk' && previous) {
-      const { doubanImports: oldImports, ...oldDesk } = previous;
-      const { doubanImports: newImports, ...newDesk } = latest;
+      const { doubanImports: oldImports, artwork: oldArtwork, ...oldDesk } = previous;
+      const { doubanImports: newImports, artwork: newArtwork, ...newDesk } = latest;
       const deskChanged = JSON.stringify(oldDesk) !== JSON.stringify(newDesk);
       const hasDraft = Boolean(main.querySelector('.chat-box [name="message"]:focus')?.value);
       if (hasDraft || (!deskChanged && !deferredDeskRender)) {
@@ -1401,7 +1841,10 @@ async function sync() {
           deferredDeskRender = true;
           if (previous.inbox.length !== latest.inbox.length) renderNav();
         }
-        if (JSON.stringify(oldImports) !== JSON.stringify(newImports)) updateDoubanPanel();
+        if (JSON.stringify(oldImports) !== JSON.stringify(newImports) ||
+          JSON.stringify(oldArtwork) !== JSON.stringify(newArtwork)) updateDoubanPanel();
+        const queue = main.querySelector('[data-desk-queue]');
+        if (hasDraft && queue) queue.innerHTML = renderDeskQueue();
         return;
       }
     } else if (JSON.stringify(latest) === JSON.stringify(previous)) return;
@@ -1409,13 +1852,44 @@ async function sync() {
     if (['settings','connectors'].includes(page())) renderNav();
     else render();
   } catch (error) {
-    if (!state) main.textContent = '暂时打不开房间：' + error.message;
+    if (!state) main.textContent = '暂时打不开 Habitat。' + error.message;
   } finally { syncing = false; }
 }
-try { state = await request('/api/state'); go(); } catch (error) { main.textContent = '暂时打不开房间：' + error.message; }
+try { state = await request('/api/state'); go(); } catch (error) { main.textContent = '暂时打不开 Habitat。' + error.message; }
 setInterval(sync, 2500);
 
 
 document.addEventListener('error', event => {
-  if (event.target.matches?.('.object-cover img')) event.target.remove();
+  if (!event.target.matches?.('.object-cover img')) return;
+  event.target.closest('.object-cover')?.classList.add('cover-failed');
+  event.target.remove();
+}, true);
+
+const bindingPigments = new Map();
+const swatch = document.createElement('canvas');
+swatch.width = swatch.height = 8;
+const swatchContext = swatch.getContext('2d', { willReadFrequently:true });
+document.addEventListener('load', event => {
+  const image = event.target;
+  if (!image.matches?.('.binding-sample') || !swatchContext) return;
+  let pigment = bindingPigments.get(image.src);
+  if (!pigment) {
+    swatchContext.drawImage(image, 0, 0, 8, 8);
+    const pixels = swatchContext.getImageData(0, 0, 8, 8).data;
+    const buckets = new Map();
+    for (let index = 0; index < pixels.length; index += 4) {
+      const [r,g,b] = pixels.subarray(index,index + 3);
+      const key = [r,g,b].map(channel => channel >> 6).join(',');
+      const group = buckets.get(key) || { count:0, r:0, g:0, b:0 };
+      group.count++; group.r += r; group.g += g; group.b += b;
+      buckets.set(key, group);
+    }
+    const color = [...buckets.values()].sort((a,b) => b.count - a.count)[0];
+    const rgb = [color.r,color.g,color.b].map(total => Math.round(total / color.count));
+    const luminance = rgb.map(channel => ((channel / 255 + .055) / 1.055) ** 2.4);
+    pigment = { binding:'rgb(' + rgb.join(',') + ')', ink:.2126*luminance[0] + .7152*luminance[1] + .0722*luminance[2] > .19 ? '#201e1a' : '#fff9ec' };
+    bindingPigments.set(image.src, pigment);
+  }
+  image.parentElement.style.setProperty('--binding',pigment.binding);
+  image.parentElement.style.setProperty('--spine-ink',pigment.ink);
 }, true);
