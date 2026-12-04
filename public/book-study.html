@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Habitat · 书架一隅</title><link rel="icon" href="data:,">
+<style>
+@font-face{font-family:Instrument;src:url('/instrument.woff2')}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#201c18;color:#f4e9d4;font:14px system-ui,sans-serif}
+main,#stage,canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#stage{background:radial-gradient(ellipse,#3b3023,#191714 70%)} canvas{touch-action:manipulation}
+#stage:after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(0deg,#17130eae,transparent 22%,transparent 84%,#14120e68)}
+a,button{color:inherit} a{text-decoration:none}
+a:focus-visible,button:focus-visible{outline:2px solid #ffd39d;outline-offset:4px}
+a.exit{position:absolute;top:max(20px,env(safe-area-inset-top));left:clamp(20px,4vw,55px);padding:7px 0;text-shadow:0 1px 7px #000}
+.mark{position:absolute;top:max(22px,env(safe-area-inset-top));right:clamp(20px,4vw,55px);font-family:Instrument,Georgia,serif;font-size:21px;letter-spacing:.03em;text-shadow:0 1px 7px #000}
+.controls{position:absolute;left:0;right:0;bottom:max(30px,env(safe-area-inset-bottom));display:grid;justify-items:center;gap:9px;text-align:center;padding-inline:20px}
+#cue{margin:0;text-shadow:0 1px 13px #000;color:#fff1d2;min-height:20px}
+button{font:inherit;min-height:44px;border:1px solid #dcc49a7a;border-radius:4px;background:#181510db;padding:8px 17px;cursor:pointer;letter-spacing:.03em}
+button:disabled{visibility:hidden} button:hover{background:#3c2d1f}
+</style></head>
+<body><main data-phase="loading"><div id="stage" aria-hidden="true"></div>
+<a class="exit" href="/#room">‹ 回到房间</a><div class="mark" aria-hidden="true">Habitat</div>
+<div class="controls"><p id="cue" role="status">正在点亮书架…</p><button id="action" disabled>抽出这本书</button></div>
+</main><script type="module" src="/book-study.js"></script></body></html>
