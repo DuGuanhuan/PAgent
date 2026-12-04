@@ -42,6 +42,55 @@ let night = true;
 try { night = localStorage.getItem('habitat:lighting') !== 'day'; } catch {}
 let entering = false;
 let roomApproach;
+let sceneStyle='editorial';
+try { if (localStorage.getItem('habitat:scene-style')==='live') sceneStyle='live'; } catch {}
+const isEditorial=()=>sceneStyle==='editorial' && !draftRoom;
+const plateSpots={
+  books:[.399,.363],records:[.835,.479],films:[.610,.461],
+  desk:[.284,.796],inbox:[.438,.832]
+};
+function setSceneStyle(style) {
+  sceneStyle=style;
+  try { localStorage.setItem('habitat:scene-style',style); } catch {}
+}
+function placePlateSpots(host) {
+  const {clientWidth:w,clientHeight:h}=host;
+  const ratio=1500/844;
+  const width=Math.max(w,h*ratio),height=width/ratio;
+  const cropX=(width-w)*(w/h<.95 ? .535 : .5);
+  const cropY=(height-h)*.5;
+  for(const button of host.querySelectorAll('[data-furniture]')) {
+    const spot=plateSpots[button.dataset.furniture];
+    if (!spot) { button.hidden=true; continue; }
+    const x=spot[0]*width-cropX, y=spot[1]*height-cropY;
+    button.hidden=x<24 || x>w-24 || y<76 || y>h-50;
+    button.style.left=x+'px';
+    button.style.top=y+'px';
+  }
+}
+const plateResize=new ResizeObserver(([entry])=>placePlateSpots(entry.target));
+function plateMove(host,key,reverse,signal) {
+  if (!host || reducedMotion.matches) return Promise.resolve();
+  const layer=host.querySelector('.room-fallback');
+  if (!layer) return Promise.resolve();
+  const spot=plateSpots[key] ?? [.5,.5];
+  const hotspot=host.querySelector('[data-furniture="'+key+'"]:not([hidden])');
+  const x=hotspot ? hotspot.offsetLeft/host.clientWidth : spot[0];
+  const y=hotspot ? hotspot.offsetTop/host.clientHeight : spot[1];
+  const home={transform:'scale(1)',filter:'brightness(1)'};
+  const close={transform:'scale(1.145)',filter:'brightness(.78)'};
+  const animation=layer.animate(reverse?[close,home]:[home,close],{
+    duration:reverse?330:430,easing:'cubic-bezier(.32,.10,.25,1)',fill:'forwards'
+  });
+  layer.style.transformOrigin=(x*100)+'% '+(y*100)+'%';
+  const cancel=()=>animation.cancel();
+  if(signal?.aborted) cancel();
+  else signal?.addEventListener('abort',cancel,{once:true});
+  return animation.finished.catch(()=>{}).finally(()=>{
+    signal?.removeEventListener('abort',cancel);
+    animation.cancel();
+  });
+}
 let openInboxId;
 let arrivalCollection;
 let lastRenderedPage;
@@ -179,6 +228,7 @@ function roomCounts() {
 }
 function renderRoom() {
   const room = draftRoom || state.room;
+  const editorial = isEditorial();
   const counts = roomCounts();
   const controls = draftRoom ? button('取消', 'data-room="cancel"') + button('保存布局', 'data-room="save"', 'primary') :
     button('布置房间', 'data-room="edit"', 'room-edit', 'layout');
@@ -199,7 +249,7 @@ function renderRoom() {
       <p>${draftRoom ? '拖动家具，或用方向键微调位置。' : night ? '夜归' : '日间'}</p>
     </header>
     <section class="room-exhibit" aria-label="可交互的房间">
-      <div class="scene${draftRoom ? ' editing' : ''}${night ? ' night' : ''}" data-theme="${room.theme}">
+      <div class="scene${editorial ? ' editorial-scene' : ''}${draftRoom ? ' editing' : ''}${night ? ' night' : ''}" data-theme="${room.theme}">
         <div class="room-fallback" aria-hidden="true"><div class="wall-a"></div><div class="wall-b"></div><div class="window"></div><div class="plinth"></div><div class="floor"></div><div class="rug"></div></div>${objects}
       </div>
     </section>
@@ -207,6 +257,7 @@ function renderRoom() {
     <div class="room-controls toolbar">
       <button type="button" class="light-switch" data-room="light" aria-pressed="${night}" aria-label="夜间灯光" title="切换昼夜">${icon(night ? 'moon' : 'sun')}<span>${night ? '夜间' : '日间'}</span></button>
       ${controls}
+      ${!draftRoom ? button(editorial ? '实时 3D' : '返回夜归布景','data-room="style" aria-pressed="'+!editorial+'"','scene-style','room') : ''}
     </div>
   </div>`;
 }
@@ -228,7 +279,7 @@ async function enterRoomObject(key) {
   const scene=item?.closest('.scene');
   if (key === roomApproach?.key) return;
   roomApproach?.abort();
-  if (!scene || reducedMotion.matches || !collections[key] || !sceneView) {
+  if (!scene || reducedMotion.matches || !collections[key] || (!sceneView && !scene.classList.contains('editorial-scene'))) {
     if (scene && collections[key]) arrivalCollection=key;
     location.hash=key;
     return;
@@ -239,7 +290,8 @@ async function enterRoomObject(key) {
   entering=true;
   scene.classList.add('approaching');
   try {
-    await sceneView.approach(key,reducedMotion,controller.signal);
+    if (sceneView) await sceneView.approach(key,reducedMotion,controller.signal);
+    else await plateMove(scene,key,false,controller.signal);
   } catch (error) {
     console.warn('Room approach unavailable:', error.message);
   } finally {
@@ -325,10 +377,11 @@ function renderBookshelf(assets, found) {
 function renderAssets(key) {
   const type = collections[key].type;
   const work = featuredWork(type, state.assets.filter(asset => asset.type === type));
+  const editorial = isEditorial();
   const visible = state.room.furniture.some(item => item.key === key && item.visible);
   return `<div class="collection-spatial">
     <aside class="collection-side" aria-label="${sections[key][0]}近景">
-      <div class="collection-stage">${visible ? `<div class="scene collection-scene">${work
+      <div class="collection-stage">${editorial ? `<div class="editorial-still editorial-${key}" aria-hidden="true"></div>` : visible ? `<div class="scene collection-scene">${work
         ? `<button type="button" class="collection-hotspot" data-feature-open="${esc(work.id)}" aria-label="${esc('打开 · ' + work.title)}" hidden>${icon('plus')}</button>` : ''}</div>` : ''}</div>
       <div class="collection-intro">
         <a class="back-room" href="#room">${icon('arrow-left')}回到房间</a>
@@ -949,13 +1002,19 @@ function render() {
   renderNav();
   document.body.dataset.view = key;
   document.body.dataset.lighting = night ? 'night' : 'day';
+  document.body.dataset.sceneStyle = isEditorial() ? 'editorial' : 'live';
+  plateResize.disconnect();
   sceneView?.detach();
   sceneView = undefined;
   main.innerHTML = views[key](key);
   watchShelf();
   if (position) restoreCollectionPosition(position);
   const host = main.querySelector('.scene');
-  const roomReady = host ? attachRoom(host, collections[key] ? key : undefined) : undefined;
+  if (host?.classList.contains('editorial-scene')) {
+    placePlateSpots(host);
+    plateResize.observe(host);
+  }
+  const roomReady = host && !host.classList.contains('editorial-scene') ? attachRoom(host,collections[key] ? key : undefined) : undefined;
   if (key === 'room' && lastRenderedPage && lastRenderedPage !== 'room' && !collections[lastRenderedPage]) host.classList.add('returning');
   lastRenderedPage = key;
   document.title = sections[key][0] + ' · Habitat';
@@ -1461,12 +1520,18 @@ document.addEventListener('click', async event => {
     sceneView?.applyLight(night);
     sceneView?.draw();
   }
+  if (data.room === 'style') {
+    setSceneStyle(sceneStyle==='editorial'?'live':'editorial');
+    render();
+    main.querySelector('[data-room="style"]')?.focus({preventScroll:true});
+  }
   if (data.room === 'edit') {
     draftRoom = structuredClone(state.room);
     render();
     main.querySelector('[data-room="cancel"]').focus({ preventScroll:true });
   }
   if (data.room === 'cancel' || (data.room === 'save' && await mutate('room', draftRoom, '布局已保存', false))) {
+    if (data.room==='save') setSceneStyle('live');
     draftRoom = null;
     render();
     main.querySelector('[data-room="edit"]').focus({ preventScroll:true });
@@ -1868,8 +1933,9 @@ window.addEventListener('hashchange', () => {
     if (location.hash !== destination) return;
     await go();
     if (location.hash !== destination) return;
-    if (page()==='room' && collections[prior] && sceneView && !reducedMotion.matches) {
-      await sceneView.retreat(prior,reducedMotion);
+    if (page()==='room' && collections[prior] && !reducedMotion.matches) {
+      if (sceneView) await sceneView.retreat(prior,reducedMotion);
+      else await plateMove(main.querySelector('.editorial-scene'),prior,true);
       if (location.hash !== destination) return;
     }
     const returned = page() === 'room' && collections[leaving];
