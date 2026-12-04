@@ -42,24 +42,24 @@ let night = true;
 try { night = localStorage.getItem('habitat:lighting') !== 'day'; } catch {}
 let entering = false;
 let roomApproach;
-let sceneStyle='live';
-try { if (localStorage.getItem('habitat:scene-style')==='editorial') sceneStyle='editorial'; } catch {}
+let sceneStyle='photo';
+try { if (localStorage.getItem('habitat:room-presentation')==='live') sceneStyle='live'; } catch {}
 let immersion;
 let pendingRoomMount;
-const isEditorial=()=>sceneStyle==='editorial' && !draftRoom;
+const isEditorial=()=>sceneStyle==='photo' && !draftRoom;
 const plateSpots={
-  books:[.399,.363],records:[.835,.479],films:[.610,.461],
+  books:[.399,.363],records:[.847,.75],films:[.610,.461],
   desk:[.284,.796],inbox:[.438,.832]
 };
 function setSceneStyle(style) {
   sceneStyle=style;
-  try { localStorage.setItem('habitat:scene-style',style); } catch {}
+  try { localStorage.setItem('habitat:room-presentation',style); } catch {}
 }
 function placePlateSpots(host) {
   const {clientWidth:w,clientHeight:h}=host;
   const ratio=1500/844;
   const width=Math.max(w,h*ratio),height=width/ratio;
-  const cropX=(width-w)*(w/h<.95 ? .535 : .5);
+  const cropX=(width-w)*(w/h<.95 ? .58 : .5);
   const cropY=(height-h)*.5;
   for(const button of host.querySelectorAll('[data-furniture]')) {
     const spot=plateSpots[button.dataset.furniture];
@@ -251,7 +251,8 @@ function renderRoom() {
       <p>${draftRoom ? '拖动家具，或用方向键微调位置。' : night ? '夜归' : '日间'}</p>
     </header>
     <section class="room-exhibit" aria-label="可交互的房间">
-      <div class="scene${editorial ? ' editorial-scene' : ''}${draftRoom ? ' editing' : ''}${night ? ' night' : ''}" data-theme="${room.theme}">
+      <div class="scene${editorial ? ' photo-room' : ''}${draftRoom ? ' editing' : ''}${night ? ' night' : ''}" data-theme="${room.theme}">
+        ${editorial ? '<div class="photo-plate" aria-hidden="true"></div><div class="photo-lip" aria-hidden="true"></div>' : ''}
         <div class="room-fallback" aria-hidden="true"><div class="wall-a"></div><div class="wall-b"></div><div class="window"></div><div class="plinth"></div><div class="floor"></div><div class="rug"></div></div>${objects}
       </div>
     </section>
@@ -259,7 +260,7 @@ function renderRoom() {
     <div class="room-controls toolbar">
       <button type="button" class="light-switch" data-room="light" aria-pressed="${night}" aria-label="夜间灯光" title="切换昼夜">${icon(night ? 'moon' : 'sun')}<span>${night ? '夜间' : '日间'}</span></button>
       ${controls}
-      ${!draftRoom ? button(editorial ? '进入 3D 房间' : '切换静态布景','data-room="style" aria-pressed="'+!editorial+'"','scene-style','room') : ''}
+      ${!draftRoom ? button(editorial ? '纯 3D 模式' : '摄影房间','data-room="style" aria-pressed="'+!editorial+'"','scene-style','room') : ''}
     </div>
     <section class="spatial-hud" aria-label="空间收藏" hidden></section>
   </div>`;
@@ -318,7 +319,7 @@ async function enterRoomObject(key) {
   if (!key || draftRoom || (immersion && immersion.phase!=='home')) return;
   const item=main.querySelector('.furniture[data-furniture="' + key + '"]');
   const scene=item?.closest('.scene');
-  if (scene && !isEditorial() && collections[key] && pendingRoomMount) {
+  if (scene && collections[key] && pendingRoomMount) {
     await pendingRoomMount;
     if (!scene.isConnected || (immersion && immersion.phase!=='home')) return;
   }
@@ -1065,7 +1066,7 @@ function render() {
   watchShelf();
   if (position) restoreCollectionPosition(position);
   const host = main.querySelector('.scene');
-  if (host?.classList.contains('editorial-scene')) {
+  if (host?.matches('.editorial-scene,.photo-room')) {
     placePlateSpots(host);
     plateResize.observe(host);
   }
@@ -1585,7 +1586,7 @@ document.addEventListener('click', async event => {
     sceneView?.draw();
   }
   if (data.room === 'style') {
-    setSceneStyle(sceneStyle==='editorial'?'live':'editorial');
+    setSceneStyle(sceneStyle==='photo'?'live':'photo');
     render();
     main.querySelector('[data-room="style"]')?.focus({preventScroll:true});
   }

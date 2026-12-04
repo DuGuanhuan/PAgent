@@ -506,7 +506,7 @@ class Room {
         object.position.set(T.MathUtils.clamp(this.offset.x,-4.05,3.88),0,T.MathUtils.clamp(this.offset.z,-3.05,2.86));
       }
       const btn = this.host.querySelector('[data-furniture="'+item.key+'"]');
-      if (btn) {
+      if (btn && !this.host.classList.contains('photo-room')) {
         this.projector.copy(object.position).y += base.height;
         this.projector.project(this.viewCamera);
         btn.style.left = (this.projector.x+1)*50+'%';
@@ -517,6 +517,7 @@ class Room {
     }
     this.renderer.shadowMap.needsUpdate=true;
     if (this.immersion?.draw()) return;
+    if (this.host.classList.contains('photo-room')) return;
     if (this.focusKey) {
       const camera = this.viewCamera.clone();
       this.frameFurniture(camera,this.furnitureFrame(this.focusKey),1);
@@ -526,6 +527,7 @@ class Room {
     } else this.renderer.render(this.scene,this.viewCamera);
   }
   pick(clientX, clientY) {
+    if (this.host?.classList.contains('photo-room')) return '';
     if (!this.host?.isConnected) return '';
     const bounds = this.host.getBoundingClientRect();
     this.coords.set((clientX-bounds.left)/bounds.width*2-1,1-(clientY-bounds.top)/bounds.height*2);

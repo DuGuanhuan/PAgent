@@ -360,3 +360,41 @@ body[data-view=room][data-spatial-mode]:not([data-spatial-mode=home]) .room-exhi
   position:fixed;inset:0;grid-area:auto;z-index:3;
 }
 .spatial-hud {position:fixed;z-index:10;}
+
+/* Same photography throughout the shot; the shelf object is a live WebGL prop. */
+[data-view=room][data-scene-style=editorial]:has(.photo-room) .room-layout {min-height:100svh;overflow:hidden;}
+[data-view=room][data-scene-style=editorial]:has(.photo-room) .room-exhibit {position:fixed;inset:0;z-index:0;}
+[data-view=room]:not([data-spatial-mode=home]):has(.photo-room) .room-exhibit {z-index:3;}
+.room-exhibit .scene.photo-room {
+  position:relative;isolation:isolate;overflow:hidden;background:#1a1c18;min-height:100svh;height:100%;
+}
+.photo-plate,.photo-lip {
+  position:absolute;inset:0;pointer-events:none;transform-origin:0 0;
+  background-image:url('/after-hours-room.webp');background-position:center;background-size:cover;
+  filter:brightness(calc(1 - .18 * var(--photo-focus,0))) blur(calc(2px * var(--photo-focus,0)));
+}
+.photo-room:not(.night) :is(.photo-plate,.photo-lip) {
+  filter:brightness(calc(1.20 - .18 * var(--photo-focus,0))) saturate(.88) blur(calc(2px * var(--photo-focus,0)));
+}
+.photo-room .room-fallback {display:none!important;}
+.photo-room .room-canvas {z-index:1;}
+[data-spatial-mode=home] .photo-room .room-canvas {visibility:hidden;}
+.photo-room .photo-lip {
+  z-index:2;
+  clip-path:polygon(72.9% 80.6%,78.2% 82.1%,100% 88.4%,100% 100%,72.9% 100%);
+}
+.photo-lip[hidden] {display:none;}
+.photo-room .furniture {z-index:3;}
+.room-exhibit .scene.photo-room::after {
+  z-index:2;
+  background:linear-gradient(0deg,#110e09cf,transparent 19%);
+}
+.room-exhibit .scene.photo-room .furniture:not([hidden]) {
+  display:grid;width:52px;height:52px;min-height:52px;place-items:center;background:none;box-shadow:none;
+}
+.room-exhibit .scene.photo-room .furniture:not(:is(:hover,:focus-visible,.is-linked)) > :is(.pin,.tag,.fallback-icon) {opacity:0;}
+.room-exhibit .scene.photo-room .fallback-icon {display:none;}
+.room-exhibit .scene.photo-room .furniture:is(:hover,:focus-visible,.is-linked) :is(.pin,.tag) {opacity:1;display:block;}
+@media (max-width:760px) {
+  .photo-plate,.photo-lip {background-position:58% 50%;}
+}

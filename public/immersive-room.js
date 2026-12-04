@@ -52,6 +52,39 @@ function makeArtwork(asset,kind,width,height,wake,backs) {
     ctx.fillStyle='#40372a';ctx.font='23px system-ui';
     wrap(ctx,asset.sample?asset.caption:(asset.note || '还没有留下一句笔记。'),x,228,w-64,34,7);
     ctx.font='17px system-ui';ctx.fillText('HABITAT  /  ' + (asset.sample?'待试听':'个人收藏'),x,h-31);
+  } else if(kind==='records'){
+    // A printed design for uncatalogued sleeves, not a claim about the album's original cover.
+    const palettes = [
+      ['#d2be98','#756b53','#494d40','#333c34'],
+      ['#d0b08c','#8b6d57','#685448','#433c35'],
+      ['#c5c4aa','#788276','#53685f','#394d46'],
+      ['#c9b79f','#8b786b','#635c5f','#413d41']
+    ];
+    const [paper,far,mid,near]=palettes[seed%palettes.length];
+    ctx.fillStyle=paper;ctx.fillRect(0,0,w,h);
+    ctx.fillStyle=far;ctx.globalAlpha=.67;
+    ctx.beginPath();ctx.arc(w*.74,h*.365,w*.072,0,Math.PI*2);ctx.fill();
+    ctx.globalAlpha=1;
+    for(const [i,paint] of [far,mid,near].entries()){
+      ctx.fillStyle=paint;ctx.beginPath();ctx.moveTo(0,h);
+      for(let px=0;px<=w+4;px+=4){
+        const n=px/w;
+        const height=h*(.56+i*.11+Math.sin(n*6.7+seed*.048+i)*.069+
+          Math.sin(n*15+i)*.022+Math.sin(n*53+i*8)*.009);
+        ctx.lineTo(px,height);
+      }
+      ctx.lineTo(w,h);ctx.fill();
+    }
+    const texture=ctx.getImageData(0,0,w,h);
+    for(let i=0;i<texture.data.length;i+=4){
+      const n=((Math.imul(i+seed,2654435761)>>>13)&15)-7;
+      for(let c=0;c<3;c++)texture.data[i+c]+=n;
+    }
+    ctx.putImageData(texture,0,0);
+    ctx.strokeStyle='#332e2557';ctx.strokeRect(12,12,w-24,h-24);
+    ctx.fillStyle='#312d21';ctx.font='500 15px system-ui';ctx.fillText('H A B I T A T  /  S L E E V E',x,43);
+    ctx.font='36px Georgia, serif';wrap(ctx,asset.title,x,103,w-64,43,3);
+    ctx.font='16px system-ui';wrap(ctx,asset.creator || '个人收藏',x,157,w-64,21,2);
   } else {
     ctx.fillStyle=ink;ctx.font='500 19px system-ui';
     ctx.fillText(asset.sample?'HABITAT  /  待试听':'HABITAT  /  '+sets[kind].label,x,62);
@@ -87,10 +120,32 @@ function disposePiece(piece){
   piece.mesh.removeFromParent();
 }
 
+const photoShots = {
+  records:{x:.838,y:.762,frameX:.59,frameY:.60,zoom:1.88,extent:.265,yaw:-.27,roll:-.095},
+  books:{x:.398,y:.401,frameX:.50,frameY:.56,zoom:1.77,extent:.28,yaw:-.095,roll:-.036},
+  films:{x:.620,y:.577,frameX:.54,frameY:.62,zoom:1.71,extent:.229,yaw:.09,roll:.035}
+};
+const photoRatio=1500/844;
+const mountPhotoLight=()=>{
+  const world=new T.Scene();
+  world.add(new T.HemisphereLight(0xf2dac3,0x605a52,1.65));
+  const lamp=new T.DirectionalLight(0xffc587,2.15);
+  lamp.position.set(1.6,2.2,2.7);
+  world.add(lamp);
+  return world;
+};
+
 export class ImmersiveRoom {
   constructor(room,change,reduced,done) {
     this.room=room;this.change=change;this.reduced=reduced;this.done=done;
     this.camera=room.viewCamera.clone();
+    this.photoPlate=room.host.querySelector('.photo-plate');
+    this.photoLip=room.host.querySelector('.photo-lip');
+    if(this.photoPlate){
+      this.photoWorld=mountPhotoLight();
+      this.camera.position.set(0,0,0);this.camera.quaternion.identity();
+      this.photoProgress=0;
+    }
     this.ray=new T.Raycaster();
     this.items=[];this.assets=[];this.offset=0;this.phase='home';this.index=0;this.face=0;this.turn=0;this.isolation=0;
   }
@@ -98,6 +153,14 @@ export class ImmersiveRoom {
   draw(){
     if(this.phase==='home' || !this.room.host?.isConnected)return false;
     const view=this.room.viewCamera;
+    if(this.photoPlate){
+      const pose=this.photoFrame(this.photoProgress);
+      if(!pose)return true;
+      if(this.phase==='inspect' && !this.moving && this.items[this.index])this.snapInspect();
+      if(this.phase==='browse' && !this.moving)for(const item of this.items)this.photoSlot(item,this.photoProgress);
+      this.room.renderer.render(this.photoWorld,this.camera);
+      return true;
+    }
     this.camera.aspect=view.aspect;this.camera.fov=view.fov;
     this.camera.updateProjectionMatrix();
     if(this.phase==='inspect' && !this.moving && this.items[this.index])this.snapInspect();
@@ -112,6 +175,43 @@ export class ImmersiveRoom {
     this.room.renderer.render(this.room.scene,this.camera);
     if(fog){fog.near=near;fog.far=far;}
     return true;
+  }
+  photoFrame(progress) {
+    const {clientWidth:w,clientHeight:h}=this.room.host;
+    const shot=photoShots[this.key];
+    if(!shot || !w || !h)return;
+    this.camera.aspect=w/h;
+    this.camera.fov=33;
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+    const width=Math.max(w,h*photoRatio);
+    const height=width/photoRatio;
+    const factor=T.MathUtils.lerp(1,shot.zoom,progress);
+    const fullW=width*factor, fullH=height*factor;
+    const mobile=w/h<.95;
+    const defaultX=-(width-w)*(mobile?.58:.5),defaultY=-(height-h)*.5;
+    const left=T.MathUtils.clamp(T.MathUtils.lerp(defaultX,w*(mobile?.50:shot.frameX)-fullW*shot.x,progress),w-fullW,0);
+    const top=T.MathUtils.clamp(T.MathUtils.lerp(defaultY,h*shot.frameY-fullH*shot.y,progress),h-fullH,0);
+    const transform='translate('+left+'px,'+top+'px) scale('+factor+')';
+    for(const layer of [this.photoPlate,this.photoLip]){
+      layer.style.width=width+'px';layer.style.height=height+'px';layer.style.transform=transform;
+    }
+    this.room.host.style.setProperty('--photo-focus',this.isolation);
+    this.photoLip.hidden=this.key!=='records' || progress<.09 || this.isolation>.23;
+    const x=(left+fullW*shot.x)/w, y=(top+fullH*shot.y)/h;
+    const tan=Math.tan(T.MathUtils.degToRad(this.camera.fov/2));
+    const rule=sets[this.key];
+    const safeExtent=Math.min(shot.extent,w/h*.65*rule.height/rule.width);
+    const extent=safeExtent*(.64+.36*progress);
+    const depth=rule.height/(2*tan*extent);
+    return new T.Vector3((2*x-1)*depth*tan*w/h,(1-2*y)*depth*tan,-depth);
+  }
+  photoSlot(item,progress,stowed=0){
+    const pos=this.photoFrame(progress);
+    if(!pos)return;
+    pos.y-=stowed*sets[this.key].height*.40;
+    pos.z-=stowed*.13;
+    item.mesh.position.copy(pos);item.slot.copy(pos);
   }
   animate(duration,paint,finish){
     const id=++this.turn;
@@ -133,7 +233,7 @@ export class ImmersiveRoom {
     this.items=selected.map((asset,i)=>{
       const front=makeArtwork(asset,key,rule.width,rule.height,()=>this.draw(),false);
       const back=makeArtwork(asset,key,rule.width,rule.height,()=>this.draw(),true);
-      const edges=new T.MeshStandardMaterial({color:key==='films'?0x352d26:0x9b8668,roughness:.92});
+      const edges=new T.MeshStandardMaterial({color:key==='films'?0x30241d:0x9b8668,roughness:.92});
       const mesh=new T.Mesh(new T.BoxGeometry(rule.width,rule.height,rule.depth),[
         edges,edges,edges,edges,new T.MeshBasicMaterial({map:front,toneMapped:false}),new T.MeshBasicMaterial({map:back,toneMapped:false})
       ]);
@@ -141,14 +241,35 @@ export class ImmersiveRoom {
       const angle=new T.Quaternion().setFromEuler(new T.Euler(-.10,(i-(selected.length-1)/2)*.085,(i%2?.025:-.026)));
       const home=slot.clone().add(new T.Vector3(0,-.08,-.18));
       mesh.position.copy(home);mesh.quaternion.copy(angle);
+      if(this.photoPlate){
+        const shot=photoShots[key];
+        mesh.quaternion.setFromEuler(new T.Euler(-.10,shot.yaw,shot.roll));
+        (this.photoWorld).add(mesh);
+        const item={asset,mesh,slot,home,angle:mesh.quaternion.clone()};
+        this.photoSlot(item,this.photoProgress,1-this.photoProgress);
+        return item;
+      }
       mesh.castShadow=true;this.room.scene.add(mesh);
       return {asset,mesh,slot,home,angle};
     });
   }
-  pageSize(){return this.key==='films'?4:5;}
+  pageSize(){return this.photoPlate?1:this.key==='films'?4:5;}
   open(key,assets){
     if(this.phase!=='home' || !sets[key] || !this.room.objects[key]?.visible)return false;
     this.key=key;this.assets=assets;this.index=0;this.offset=0;this.face=0;this.phase='browse';
+    if(this.photoPlate){
+      this.photoProgress=0;
+      this.createPieces(key,assets);
+      this.notify();
+      this.animate(780,t=>{
+        this.photoProgress=t;
+        for(const item of this.items){
+          this.photoSlot(item,t,1-T.MathUtils.smoothstep(t,.25,.94));
+          item.mesh.visible=t>.14;
+        }
+      });
+      return true;
+    }
     this.camera.copy(this.room.viewCamera);this.createPieces(key,assets);
     const from=this.camera.position.clone(), facing=this.camera.quaternion.clone();
     const rule=sets[key],pos=this.room.objects[key].position;
@@ -166,7 +287,7 @@ export class ImmersiveRoom {
   }
   inspectPose(item) {
     const size=sets[this.key];
-    const frameHeight=Math.max(size.height/.67,size.width/.73/Math.min(this.camera.aspect,1));
+    const frameHeight=Math.max(size.height/(this.photoPlate?.58:.67),size.width/.73/Math.min(this.camera.aspect,1));
     const distance=frameHeight/(2*Math.tan(T.MathUtils.degToRad(this.camera.fov/2)));
     const position=new T.Vector3(0,.025,-distance).applyQuaternion(this.camera.quaternion).add(this.camera.position);
     const base=this.camera.quaternion.clone().multiply(new T.Quaternion().setFromEuler(new T.Euler(.07,-.16,-.047)));
@@ -240,6 +361,17 @@ export class ImmersiveRoom {
       return;
     }
     this.phase='return';this.notify();
+    if(this.photoPlate){
+      const progress=this.photoProgress;
+      this.animate(690,t=>{
+        this.photoProgress=progress*(1-t);
+        for(const item of this.items){
+          this.photoSlot(item,this.photoProgress,T.MathUtils.smoothstep(t,.12,.7));
+          item.mesh.visible=t<.86;
+        }
+      },()=>this.finish());
+      return;
+    }
     const home=this.room.viewCamera,from=this.camera.position.clone(),angle=this.camera.quaternion.clone();
     const pieces=this.items.map(item=>item.mesh.position.clone());
     const shade=this.isolation;
@@ -261,5 +393,10 @@ export class ImmersiveRoom {
     ++this.turn;
     for(const item of this.items)disposePiece(item);
     this.items=[];this.assets=[];this.phase='home';this.moving=false;this.isolation=0;
+    if(this.photoPlate){
+      for(const layer of [this.photoPlate,this.photoLip])layer.removeAttribute('style');
+      this.photoLip.hidden=true;this.room.host?.style.removeProperty('--photo-focus');
+      this.photoProgress=0;
+    }
   }
 }

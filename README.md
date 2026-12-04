@@ -73,3 +73,7 @@ npm start
 按 [AGENTS.md](AGENTS.md) 开始工作，读取 [验收清单](feature_list.json) 和 [交接记录](agent-progress.md)。运行 `./init.sh` 启动应用；`npm run check` 检查语法和验收契约，`npm run smoke` 用临时数据库验证 API、持久化和后台任务，不会读写默认数据库或调用模型。UI 功能仍需真实浏览器验收，不能仅凭 API 通过就标记完成。
 
 具体方法及来源见 [长任务 Agent 工作流](docs/agent-harness.md)。
+
+### 摄影布景模式
+
+房间默认使用连续的摄影布景，走向书架、唱片箱和电视柜时只改变镜头构图；拿起、翻面和放回的藏品是实时 Three.js 模型。它不是可自由行走的照片级 3D 房间。「纯 3D 模式」仍可切换，布置房间继续使用纯 3D。
