@@ -1,17 +1,17 @@
 import * as T from '/three.module.js';
 
 const palette = {
-  fern: [0xd1cbaf, 0x8b917a],
-  dusk: [0xb8a7ba, 0x7a687e],
-  sand: [0xe6c9aa, 0xb68b72]
+  fern: [0x42473b, 0x343a36],
+  dusk: [0x4c454a, 0x383741],
+  sand: [0x65604c, 0x4d4538]
 };
 const anchors = {
-  books:  { saved: [24,53], xyz: [-3.78,0,-1.37], height: 2.3 },
+  books:  { saved: [24,53], xyz: [-1.93,0,-2.73], height: 2.3 },
   records:{ saved: [71,52], xyz: [2.59,0,-2.54], height: 1.42 },
   films:  { saved: [49,54], xyz: [.05,0,-2.92], height: 1.13 },
   mind:   { saved: [50,35], xyz: [-.42,0,-3.38], height: 2.46 },
-  inbox:  { saved: [24,79], xyz: [-3.32,0,2.18], height: 1.01 },
-  desk:   { saved: [69,78], xyz: [2.70,0,1.23], height: 1.40 }
+  inbox:  { saved: [24,79], xyz: [-3.45,0,1.76], height: .97 },
+  desk:   { saved: [69,78], xyz: [1.3,0,1.99], height: .93 }
 };
 const artworkPlacements = {
   books: {size:[.29,.435],position:[-.33,2.16,.432],tilt:-.065},
@@ -51,23 +51,45 @@ function woodTexture() {
     }
   });
 }
-function rugTexture() {
-  return texture(512, 352, (ctx,w,h) => {
-    ctx.fillStyle='#9d5546'; ctx.fillRect(0,0,w,h);
-    const frames = ['#e1ab83','#633d37','#ce8666','#e5ad7e','#975546'];
-    frames.forEach((color,i) => {
-      const m=12+i*6;
-      ctx.strokeStyle=color; ctx.lineWidth=i%2?2:4;
-      ctx.strokeRect(m,m,w-2*m,h-2*m);
-    });
-    for (let x=67;x<w-36;x+=47) {
-      for(let y=64;y<h-38;y+=45) {
-        ctx.strokeStyle=(x+y)%3?'#e8b38b9e':'#f1c592d9';
-        ctx.lineWidth=1.4;
-        ctx.beginPath(); ctx.moveTo(x-10,y); ctx.lineTo(x,y-15); ctx.lineTo(x+10,y); ctx.lineTo(x,y+15); ctx.closePath(); ctx.stroke();
-        ctx.fillStyle='#e6a875'; ctx.fillRect(x-1,y-1,2,2);
+function rainyWindow() {
+  return texture(480, 360, (ctx,w,h) => {
+    const next=random(721);
+    const sky=ctx.createLinearGradient(0,0,0,h);
+    sky.addColorStop(0,'#263949');sky.addColorStop(.75,'#586775');sky.addColorStop(1,'#243340');
+    ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
+    for (let i=0;i<19;i++) {
+      const width=16+next()*42, top=h*(.35+next()*.56), x=i*28-20;
+      ctx.fillStyle=['#1e2934','#2b3846','#374753','#172631'][i%4];
+      ctx.fillRect(x,top,width,h-top);
+      for(let a=x+4;a<x+width-2;a+=7) for(let b=top+5;b<h-3;b+=10) {
+        if(next()<.37) continue;
+        ctx.fillStyle=next()<.14?'#ebc78d':'#8393a75e';
+        ctx.fillRect(a,b,2+next()*2,2+next()*3);
       }
     }
+    for(let i=0;i<600;i++) {
+      const x=next()*w,y=next()*h, d=next();
+      ctx.strokeStyle=d>.86?'#bacee399':'#8ea9c535';ctx.lineWidth=d>.9?1.35:.75;
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-.4,y+1+next()*12);ctx.stroke();
+    }
+  });
+}
+function plasterTexture() {
+  return texture(256,256,(ctx,w,h)=>{
+    const next=random(198); const data=ctx.createImageData(w,h);
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+      const i=(y*w+x)*4, light=211+next()*34+Math.sin(x*.12+y*.083)*7+Math.cos(y*.19)*2;
+      data.data.set([light,light,light,255],i);
+    }
+    ctx.putImageData(data,0,0);
+  });
+}
+function rugTexture() {
+  return texture(512, 352, (ctx,w,h) => {
+    ctx.fillStyle='#565345'; ctx.fillRect(0,0,w,h);
+    for(let x=0;x<w;x+=3) { ctx.fillStyle=x%12?'#393c3266':'#b3a68c66';ctx.fillRect(x,0,1,h); }
+    for(let y=0;y<h;y+=3) { ctx.fillStyle=y%12?'#28302766':'#9c967766';ctx.fillRect(0,y,w,1); }
+    for(let i=0;i<4;i++) { ctx.strokeStyle=i%2?'#8f8861':'#272e25';ctx.lineWidth=2;ctx.strokeRect(10+i*3,10+i*3,w-20-i*6,h-20-i*6); }
     const next = random(27);
     for (let i=0;i<14000;i++) {
       ctx.fillStyle=next()>.5?'#54281922':'#ffe2af25';
@@ -112,16 +134,19 @@ class Room {
     this.camera.position.set(12,10.7,15.5);
     this.camera.lookAt(this.target);
     this.camera.updateMatrixWorld();
-    this.viewCamera = this.camera.clone();
-    this.orbit = 0;
-    this.pivotOffset = new T.Vector3();
-    this.verticalAxis = new T.Vector3(0,1,0);
+    // Keep the original orthographic camera only for the saved furniture layout.
+    // What people see and pick is a fixed, human-height perspective camera.
+    this.viewCamera = new T.PerspectiveCamera(37, 1, .08, 65);
+    this.eye = new T.Vector3();
+    this.look = new T.Vector3();
+    this.movement = null;
     this.renderer = new T.WebGLRenderer({alpha:true,antialias:true,powerPreference:'low-power'});
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.7));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate=false;
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.17;
+    this.renderer.toneMappingExposure = 1.30;
     this.renderer.domElement.className='room-canvas';
     this.renderer.domElement.setAttribute('aria-hidden','true');
     this.materials = new Map();
@@ -142,7 +167,7 @@ class Room {
     return this.materials.get(color);
   }
   wood(color) {
-    return new T.MeshStandardMaterial({color,map:this.woodMap,roughness:.74});
+    return new T.MeshStandardMaterial({color,map:this.woodMap,bumpMap:this.woodMap,bumpScale:.016,roughness:.67});
   }
   box(parent,w,h,d,x,y,z,color) {
     const mesh = new T.Mesh(new T.BoxGeometry(w,h,d),this.material(color));
@@ -170,22 +195,26 @@ class Room {
     return group;
   }
   build() {
-    const darkWood=this.wood(0x7f4c37);
-    const walnut=this.wood(0xae7152);
-    const trim=this.wood(0xe3bf92);
+    const darkWood=this.wood(0x4d342a);
+    const walnut=this.wood(0x895d43);
+    const trim=this.wood(0x5c5040);
     this.hemisphere=new T.HemisphereLight(0xffe6c4,0x66526d,2.15);
     this.scene.add(this.hemisphere);
     this.sun=new T.DirectionalLight(0xffd8b1,3.15);
     this.sun.position.set(-3,8,5);
     this.sun.castShadow=true;
     Object.assign(this.sun.shadow.camera,{left:-8,right:8,top:8,bottom:-8,near:1,far:24});
-    this.sun.shadow.mapSize.set(1536,1536);
+    this.sun.shadow.mapSize.set(1024,1024);
     this.sun.shadow.bias=-.00032;
     this.sun.shadow.normalBias=.018;
     this.scene.add(this.sun);
-    const fill=new T.DirectionalLight(0x9da9e2,1.0);
-    fill.position.set(6,5,-2); this.scene.add(fill);
-    const floorMats=[0xf0c496,0xddad7a,0xe7b689,0xdb9f70,0xe3af83,0xe6bb91].map(color=>this.wood(color));
+    this.fill=new T.DirectionalLight(0xa5c9ff,.65);
+    this.fill.position.set(-6,4,-1); this.scene.add(this.fill);
+    this.edge=new T.DirectionalLight(0xffc48e,.39);
+    this.edge.position.set(6,3,1); this.scene.add(this.edge);
+    this.scene.background = new T.Color(0x1c211e);
+    this.scene.fog = new T.Fog(0x212720,18,38);
+    const floorMats=[0x96765c,0x735540,0x856750,0x805d45,0x9b7454,0x8b6a50].map(color=>this.wood(color));
     this.box(this.scene,10.24,.30,7.64,0,-.19,0,darkWood);
     this.box(this.scene,10.3,.055,7.7,0,-.32,0,0x5f4339);
     for (let row=0;row<18;row++) {
@@ -195,12 +224,13 @@ class Room {
         this.box(this.scene,edges[i]-edges[i-1]-.014,.075,.405,(edges[i]+edges[i-1])/2,-.009,z,floorMats[(row+i*2)%floorMats.length]);
       }
     }
-    this.wall = new T.MeshStandardMaterial({color:0xd1cbaf,roughness:.94});
-    this.sideWall = new T.MeshStandardMaterial({color:0x8b917a,roughness:.94});
-    this.box(this.scene,10.15,3.79,.17,0,1.88,-3.68,this.wall);
-    this.box(this.scene,.17,3.79,7.45,-5.02,1.88,-.01,this.sideWall);
-    this.box(this.scene,10.22,.06,.23,0,3.78,-3.68,trim);
-    this.box(this.scene,.23,.06,7.46,-5.02,3.78,-.01,trim);
+    const plaster=plasterTexture();
+    this.wall = new T.MeshStandardMaterial({map:plaster,bumpMap:plaster,bumpScale:.028,roughness:.97});
+    this.sideWall = this.wall.clone();
+    this.box(this.scene,11.4,5.9,.17,.48,2.91,-3.68,this.wall);
+    this.box(this.scene,.17,5.9,14.5,-5.02,2.91,2.5,this.sideWall);
+    this.box(this.scene,.17,5.9,14.5,5.78,2.91,2.5,this.sideWall);
+    this.box(this.scene,11.3,.12,14.5,.38,5.84,2.5,this.wall);
     for (const y of [.12,1.04]) {
       this.box(this.scene,10,.082,.065,0,y,-3.56,trim);
       this.box(this.scene,.065,.082,7.40,-4.89,y,0,trim);
@@ -208,12 +238,12 @@ class Room {
     for(let x=-4.7;x<5;x+=.30) this.box(this.scene,.016,.88,.025,x,.56,-3.57,trim);
     for(let z=-3.48;z<3.6;z+=.3) this.box(this.scene,.025,.88,.016,-4.91,.56,z,trim);
 
-    const windowX=-2.86;
-    this.box(this.scene,2.60,1.77,.09,windowX,2.66,-3.53,darkWood);
-    this.plane(this.scene,2.44,1.60,windowX,2.66,-3.475,viewTexture());
-    for(const x of [windowX-1.23,windowX,windowX+1.23]) this.box(this.scene,.065,1.67,.09,x,2.66,-3.43,trim);
-    for(const y of [1.83,2.56,3.49]) this.box(this.scene,2.53,.068,.09,windowX,y,-3.42,trim);
-    this.box(this.scene,2.79,.075,.24,windowX,1.80,-3.39,trim);
+    const windowX=-3.82;
+    this.box(this.scene,1.90,3.75,.095,windowX,2.30,-3.53,darkWood);
+    this.plane(this.scene,1.80,3.62,windowX,2.30,-3.475,rainyWindow());
+    for(const x of [windowX-.9,windowX,windowX+.9]) this.box(this.scene,.052,3.67,.09,x,2.30,-3.43,0x34332b);
+    for(const y of [.47,2.14,4.12]) this.box(this.scene,1.85,.059,.09,windowX,y,-3.42,0x342f27);
+    this.box(this.scene,1.98,.063,.24,windowX,.45,-3.39,trim);
 
     const rug=this.plane(this.scene,5.45,3.62,.26,.042,1.25,rugTexture());
     rug.rotation.x=-Math.PI/2;
@@ -250,7 +280,19 @@ class Room {
       const speaker=this.cylinder(records,y>1.5?.077:.129,y>1.5?.077:.129,.025,.83,y,.092,0x6e665e);
       speaker.rotation.x=Math.PI/2;
     }
+    // A compact reading lamp puts a local warm pool above the record cabinet.
+    const shade=new T.MeshStandardMaterial({color:0x463125,roughness:.48,metalness:.16});
+    this.cylinder(records,.025,.035,1.62,1.03,1.99,-.38,shade);
+    const cap=this.cylinder(records,.115,.32,.22,.65,2.72,-.36,shade,38); cap.rotation.z=-.16;
+    this.cylinder(records,.258,.277,.027,.63,2.61,-.36,new T.MeshStandardMaterial({color:0xede0b0,emissive:0xf1a04e,emissiveIntensity:2.2}));
+    this.recordLamp=new T.PointLight(0xffbe79,4.9,4.5,2);
+    this.recordLamp.position.set(.62,2.48,-.26);records.add(this.recordLamp);
     this.plant(this.scene,4.34,.04,-2.83,.95);
+    // A real foreground edge gives the dolly an obvious parallax reference.
+    this.box(this.scene,2.40,.092,1.35,-2.2,.82,3.02,walnut);
+    const notebook=this.box(this.scene,.46,.058,.66,-1.80,.891,2.78,0x4b5142);
+    notebook.rotation.y=.24;
+    this.cylinder(this.scene,.09,.078,.13,-2.51,.933,2.45,0xc2b298);
 
     const television = this.group('films');
     this.box(television,1.21,.34,.62,0,.34,0,walnut);
@@ -287,20 +329,24 @@ class Room {
     for(const x of [-1.08,1.08]) for(const z of [-.47,.47]) this.box(desk,.10,.93,.10,x,.50,z,darkWood);
     this.box(desk,.63,.27,.95,.78,.80,0,darkWood);
     this.box(desk,.54,.027,.04,.78,.83,.487,0xb68866);
-    this.box(desk,.94,.075,.39,-.10,1.071,-.20,0x655950);
-    this.box(desk,.12,.19,.13,-.10,1.171,-.28,0x524943);
-    this.box(desk,1.18,.64,.10,-.10,1.55,-.29,0x463c39);
-    this.box(desk,1.07,.53,.018,-.10,1.55,-.23,new T.MeshStandardMaterial({color:0x8caa98,emissive:0x466c59,emissiveIntensity:.65,roughness:.4}));
-    for(let i=0;i<4;i++) this.box(desk,.25+(i%3)*.09,.018,.009,-.34+(i%3)*.04,1.65-i*.08,-.216,0xb9c3a5);
-    this.box(desk,.91,.033,.24,-.08,1.062,.29,0xd3bd9d);
-    for(let row=0;row<3;row++) for(let col=0;col<11;col++) this.box(desk,.063,.017,.048,-.47+col*.077,1.088,.22+row*.063,0x8a7e72);
-    this.box(desk,.13,.037,.22,.52,1.068,.32,0xd7c5a2);
+    this.box(desk,1.94,.011,.87,0,1.043,0,0x464e3e);
+    const ledger=this.box(desk,.53,.067,.69,-.24,1.082,-.04,0x4b5443);
+    ledger.rotation.y=-.21;
+    this.box(desk,.455,.038,.621,-.245,1.115,-.045,0xd1b98e).rotation.y=-.21;
+    this.box(desk,.56,.016,.712,-.245,1.138,-.045,0x4b5443).rotation.y=-.21;
+    this.box(desk,.021,.018,.46,.2,1.067,.06,0x9c896a).rotation.y=-.32;
+    this.cylinder(desk,.105,.078,.135,.64,1.116,-.24,0xb2a183);
+    this.cylinder(desk,.083,.075,.010,.64,1.184,-.24,0x574233);
     this.lamp(desk,-.94,1.05,-.31);
 
-    const chair=new T.Group();chair.position.set(2.74,.01,2.56);this.scene.add(chair);
-    this.box(chair,.76,.14,.67,0,.52,0,0x797d65);
-    this.box(chair,.74,.58,.11,0,.90,.30,0x848870);
-    for(const x of [-.27,.27]) for(const z of [-.23,.23]) this.box(chair,.065,.48,.065,x,.255,z,darkWood);
+    const chair=new T.Group();chair.position.set(1.04,.01,3.1);chair.rotation.y=.18;this.scene.add(chair);
+    const leather = new T.MeshStandardMaterial({color:0x45362c,roughness:.57});
+    const seat=new T.Mesh(new T.SphereGeometry(1,20,12),leather);
+    seat.scale.set(.44,.105,.38);seat.position.y=.51;seat.castShadow=true;chair.add(seat);
+    const chairBack=new T.Mesh(new T.SphereGeometry(1,20,12),leather);
+    chairBack.scale.set(.43,.375,.093);chairBack.position.set(0,.84,.35);chairBack.rotation.x=-.22;chair.add(chairBack);
+    for(const x of [-.29,.29]) for(const z of [-.25,.25]) this.box(chair,.055,.46,.055,x,.25,z,darkWood);
+
     this.plant(this.scene,-4.34,.034,2.65,1.12);
     this.frame(1.24,2.84,-3.55,.84,.73,viewTexture(true));
     this.frame(3.31,2.79,-3.55,.55,.76,viewTexture(true));
@@ -352,7 +398,7 @@ class Room {
     this.bulb.position.set(x,y+.43,z); parent.add(this.bulb);
   }
   fillCollections(assets) {
-    this.tvScreen.emissiveIntensity = assets.some(asset => asset.type === 'film') ? .86 : .16;
+    this.tvScreen.emissiveIntensity = .08;
     const books = assets.filter(asset => asset.type === 'book').slice(0,21);
     const records = assets.filter(asset => asset.type === 'record').slice(0,12);
     const signature = JSON.stringify([...books, ...records].map(asset => [asset.id,asset.title,asset.category,asset.pages]));
@@ -383,7 +429,7 @@ class Room {
       sleeve.rotation.z = -.11;
     });
   }
-  mount(element,current,assets,night,focusKey,posterUrl,orbit) {
+  mount(element,current,assets,night,focusKey,posterUrl) {
     if (this.host !== element) {
       this.observer.disconnect();
       this.host = element;
@@ -393,7 +439,6 @@ class Room {
     this.observer.observe(this.host);
     this.current = current;
     this.focusKey = focusKey;
-    this.orbit = orbit;
     this.fillCollections(assets);
     this.applyLight(night);
     if (focusKey) this.showFocusedObject = this.animateObject(focusKey,posterUrl);
@@ -404,11 +449,14 @@ class Room {
     const [back,side]=palette[this.current.theme] || palette.fern;
     this.wall.color.setHex(back);
     this.sideWall.color.setHex(side);
-    this.hemisphere.intensity=night?.95:2.15;
-    this.sun.intensity=night?1.35:3.15;
-    this.sun.color.setHex(night?0xb3b1e1:0xffd8b1);
-    this.bulb.intensity=night?7.5:1.7;
-    this.lampShade.emissiveIntensity=night?1.35:.48;
+    this.hemisphere.intensity=night?1.25:1.82;
+    this.hemisphere.color.setHex(night?0xc0c8da:0xffe1be);
+    this.sun.intensity=night?1.3:2.38;
+    this.sun.color.setHex(night?0xc0d3ec:0xffe7c4);
+    this.fill.intensity=night?1.2:.47;
+    this.bulb.intensity=night?4.2:1.4;
+    this.recordLamp.intensity=night?8.7:2.9;
+    this.lampShade.emissiveIntensity=night?1.45:.43;
     this.host.classList.toggle('night',night);
   }
   resize() {
@@ -426,31 +474,19 @@ class Room {
     this.camera.left=-height*layoutAspect/2;this.camera.right=height*layoutAspect/2;
     this.camera.top=height/2;this.camera.bottom=-height/2;
     this.camera.updateProjectionMatrix();
-    const wide = w >= 1000 && aspect > 1.25;
-    const frameHeight = Math.max(wide ? 9.55 : 8.7,(wide ? 18.2 : 13.45)/aspect);
-    const frameWidth = frameHeight * aspect;
-    const shift = wide ? frameWidth * .100 : 0;
-    this.viewCamera.left = -frameWidth/2-shift;
-    this.viewCamera.right = frameWidth/2-shift;
-    const verticalShift = !this.focusKey && w <= 460 ? frameHeight * .10 :
-      aspect < .85 ? frameHeight * .06 : 0;
-    this.viewCamera.top = frameHeight/2 + verticalShift;
-    this.viewCamera.bottom = -frameHeight/2 + verticalShift;
+    this.viewCamera.aspect=aspect;
+    this.viewCamera.fov=aspect<1.25 ? 49 : 43;
     this.viewCamera.updateProjectionMatrix();
     this.renderer.setSize(w,h,false);
     this.draw();
   }
-  setOrbit(angle) {
-    const next = T.MathUtils.clamp(angle,-.31,.33);
-    if (next === this.orbit) return;
-    this.orbit = next;
-    this.draw();
-  }
   draw() {
-    this.pivotOffset.copy(this.camera.position).sub(this.target).applyAxisAngle(this.verticalAxis,this.orbit);
-    this.pivotOffset.y *= .83;
-    this.viewCamera.position.copy(this.target).add(this.pivotOffset);
-    this.viewCamera.lookAt(this.target);
+    const portrait=this.viewCamera.aspect<1;
+    this.look.set(.05,1.83,-1.88);
+    // Center on the listening wall; mobile has its own vertical composition.
+    this.eye.set(portrait ? 1.22 : 1.84,portrait ? 2.38 : 2.48, portrait ? 9.9 : 6.83);
+    this.viewCamera.position.copy(this.eye);
+    this.viewCamera.lookAt(this.look);
     this.viewCamera.updateMatrixWorld();
     for (const item of this.current.furniture) {
       const base=anchors[item.key], object=this.objects[item.key];
@@ -475,8 +511,11 @@ class Room {
         this.projector.project(this.viewCamera);
         btn.style.left = (this.projector.x+1)*50+'%';
         btn.style.top = (1-this.projector.y)*50+'%';
+        btn.hidden = !this.host.classList.contains('editing') &&
+          (Math.abs(this.projector.x)>1.03 || Math.abs(this.projector.y)>1.03);
       }
     }
+    this.renderer.shadowMap.needsUpdate=true;
     if (this.focusKey) {
       const camera = this.viewCamera.clone();
       this.frameFurniture(camera,this.furnitureFrame(this.focusKey),1);
@@ -502,24 +541,16 @@ class Room {
   furnitureFrame(key) {
     const isBook = key === 'books';
     const isFilm = key === 'films';
-    const focus = this.objects[key].position.clone().add(new T.Vector3(0, isBook ? 1.52 : isFilm ? .88 : 1.01, .17));
-    const position = focus.clone().add(new T.Vector3(isBook ? 3 : isFilm ? 4 : 6.5, isBook ? 3.4 : 4.6, 15));
-    return {focus,position,height:isBook ? 3.42 : isFilm ? 1.87 : 2.67,width:isFilm ? 1.93 : 2.68};
+    const focus = this.objects[key].position.clone().add(new T.Vector3(isBook?0:isFilm?-.07:-.13, isBook ? 1.52 : isFilm ? .79 : 1.28, .17));
+    const position = focus.clone().add(new T.Vector3(isBook ? .66 : isFilm ? .31 : 1.09, isBook ? .28 : isFilm ? .17 : .37, isBook ? 3.8 : isFilm ? 2.5 : 3.25));
+    return {focus,position,width:isFilm ? 1.80 : 2.65};
   }
   frameFurniture(camera,frame,progress) {
-    const view = this.viewCamera;
-    const center = (view.left+view.right)/2;
-    const centerY = (view.top+view.bottom)/2;
-    const zoom = Math.min((view.top-view.bottom)/frame.height, (view.right-view.left)/frame.width);
-    const captionClearance = this.focusKey && this.host.clientWidth <= 460 ? (view.top-view.bottom)*.11/zoom : 0;
+    const view=this.viewCamera;
     camera.position.lerpVectors(view.position,frame.position,progress);
-    camera.lookAt(this.projector.lerpVectors(this.target,frame.focus,progress));
-    camera.left = view.left - center * progress;
-    camera.right = view.right - center * progress;
-    camera.top = view.top - (centerY+captionClearance) * progress;
-    camera.bottom = view.bottom - (centerY+captionClearance) * progress;
-    camera.zoom = zoom ** progress;
-    camera.updateProjectionMatrix();
+    if (view.aspect < 1) camera.position.z += Math.min(1.35,frame.width*(1-view.aspect)) * progress;
+    camera.lookAt(this.projector.lerpVectors(this.look,frame.focus,progress));
+    camera.updateMatrixWorld();
   }
   positionCollectionHotspot(camera) {
     const control = this.host.querySelector('.collection-hotspot');
@@ -603,30 +634,43 @@ class Room {
       if (artwork) artwork.material.opacity = T.MathUtils.smoothstep(t,.45,.88);
     };
   }
-  async approach(key, reduceMotion, posterUrl) {
-    const host = this.host;
-    const camera = this.viewCamera.clone();
-    const frame = this.furnitureFrame(key);
-    const showObject = this.animateObject(key,posterUrl);
-    const start = performance.now();
-    while (host.isConnected && this.host === host && this.resetApproach && !reduceMotion.matches) {
-      const t = Math.min((performance.now()-start)/690, 1);
-      this.frameFurniture(camera,frame,T.MathUtils.smootherstep(t,0,1));
-      showObject(t);
+  async moveCamera(key, reduceMotion, reverse = false, signal) {
+    const host=this.host, camera=this.viewCamera.clone();
+    const frame=this.furnitureFrame(key);
+    this.resetApproach?.();
+    const motion={}; this.movement=motion;
+    const showObject=this.animateObject(key);
+    const duration=reverse ? 350 : 520;
+    const start=performance.now();
+    while (host.isConnected && this.host===host && this.movement===motion && !signal?.aborted) {
+      const t=reduceMotion.matches ? 1 : Math.min((performance.now()-start)/duration,1);
+      const fraction=reverse ? 1-t : t;
+      this.frameFurniture(camera,frame,T.MathUtils.smootherstep(fraction,0,1));
+      showObject(fraction);
       this.renderer.render(this.scene,camera);
-      if (t === 1) break;
+      if(t===1) break;
       await new Promise(requestAnimationFrame);
     }
+    if (this.movement !== motion) return;
+    this.movement=null;
+    this.resetApproach?.();
+    if (reverse || signal?.aborted) this.draw();
+  }
+  approach(key, reduceMotion, signal) {
+    return this.moveCamera(key,reduceMotion,false,signal);
+  }
+  retreat(key, reduceMotion) {
+    return this.moveCamera(key,reduceMotion,true);
   }
   detach() {
     this.observer.disconnect();
     this.resetApproach?.();
-    this.orbit = 0;
+    this.movement = null;
   }
 }
 let room;
-export function mountRoom(host,state,assets,night,focusKey,posterUrl,orbit) {
+export function mountRoom(host,state,assets,night,focusKey,posterUrl) {
   room ||= new Room();
-  room.mount(host,state,assets,night,focusKey,posterUrl,orbit);
+  room.mount(host,state,assets,night,focusKey,posterUrl);
   return room;
 }

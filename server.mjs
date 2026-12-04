@@ -51,6 +51,8 @@ function clientState() {
 const files = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'], '/room.js': ['room.js', 'text/javascript'],
   '/bookshelf.js': ['bookshelf.js', 'text/javascript'],
   '/listening-tray.js': ['listening-tray.js', 'text/javascript'],
+  '/after-hours.css': ['after-hours.css', 'text/css'],
+  '/after-hours-room.webp': ['after-hours-room.webp', 'image/webp'],
   '/instrument.woff2': ['../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2', 'font/woff2'],
   '/dm-sans.woff2': ['../node_modules/@fontsource/dm-sans/files/dm-sans-latin-400-normal.woff2', 'font/woff2'],
   '/three.module.js': ['../node_modules/three/build/three.module.js', 'text/javascript'],
@@ -332,7 +334,7 @@ const server = createServer(async (req, res) => {
       const [file, type] = files[path];
       const content = await readFile(new URL('./public/' + file, import.meta.url));
       res.writeHead(200, {
-        'Content-Type': type + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff',
+        'Content-Type': type.startsWith('image/') ? type : type + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
       });
       return res.end(content);
