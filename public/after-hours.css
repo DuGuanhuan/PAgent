@@ -179,3 +179,6 @@ body[data-view=desk] .agent-desk .desk-composer .desk-send button.primary {
   background:#344638;color:#fbecd5;border-color:#344638;
 }
 body[data-view=desk] .agent-desk .desk-composer .desk-send button.primary:hover {background:#263c2c;color:#fff2da;}
+/* Keep exposed vinyl behind the sleeve, not across the cover caption. */
+.collection-side .feature-record .feature-object .vinyl-platter {left:23%;width:85%;}
+.collection-side .feature-info {position:relative;z-index:1;}
