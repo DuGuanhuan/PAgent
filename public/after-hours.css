@@ -300,3 +300,63 @@ body:is([data-view=books],[data-view=records],[data-view=films]) .top nav a:is([
   }
   [data-scene-style=editorial] .collection-side .collection-feature {margin-inline-end:12px;}
 }
+
+/* In the 3D room the shelves are the UI. Navigation returns only at room scale. */
+body[data-view=room][data-scene-style=live]:has(.room-exhibit .scene:not(.editing)) .top {
+  position:absolute;inset:0 0 auto;background:#151a1596;border-color:#e2cfac21;
+}
+body[data-view=room][data-scene-style=live]:has(.room-exhibit .scene:not(.editing)) .room-layout {
+  position:relative;isolation:isolate;min-height:100svh;grid-template-rows:minmax(415px,1fr) auto;
+}
+body[data-view=room][data-scene-style=live]:has(.room-exhibit .scene:not(.editing)) .room-bar {margin-top:clamp(88px,12vh,144px);}
+body[data-view=room][data-spatial-mode]:not([data-spatial-mode=home]) :is(.top,.room-bar,.room-index,.room-controls,.furniture) {
+  visibility:hidden;pointer-events:none;
+}
+body[data-view=room][data-spatial-mode]:not([data-spatial-mode=home]) .room-layout {
+  min-height:100svh;grid-template-rows:1fr;padding:0;
+}
+body[data-view=room][data-spatial-mode]:not([data-spatial-mode=home]) .room-exhibit {min-height:100svh;}
+body[data-view=room][data-spatial-mode]:not([data-spatial-mode=home]) .room-exhibit .scene {
+  min-height:100svh;height:100%;cursor:pointer;
+}
+body[data-view=room][data-spatial-mode=inspect] .room-exhibit .scene {cursor:default;}
+.spatial-hud[hidden] {display:none;}
+.spatial-hud {
+  position:absolute;z-index:5;inset:auto 0 max(24px,env(safe-area-inset-bottom));width:100%;
+  display:grid;justify-items:center;gap:10px;padding-inline:14px;pointer-events:none;color:#fbebd1;
+}
+.spatial-caption,.spatial-controls {pointer-events:auto;}
+.spatial-caption {display:grid;gap:4px;margin:0;text-align:center;text-shadow:0 2px 13px #090806;}
+.spatial-caption span {font-size:11px;letter-spacing:.11em;color:#e3cba7;}
+.spatial-caption strong {font:400 clamp(22px,3vw,36px)/1.2 var(--after-display);}
+.spatial-controls {
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px;
+  padding:4px 7px;background:#181a15ca;border:1px solid #e5d0ac42;border-radius:6px;
+}
+.spatial-controls .spatial-key,.spatial-controls .spatial-index {
+  min-height:42px;padding-inline:9px;display:inline-flex;align-items:center;gap:5px;
+  border:0;background:none;box-shadow:none;text-decoration:none;
+  color:#fbebd1;font-size:12px;white-space:nowrap;
+}
+.spatial-controls .spatial-key:hover,.spatial-controls .spatial-index:hover {background:#f4dfbf22;}
+.spatial-controls .spatial-key[aria-pressed=true] {background:#eed5af26;}
+.spatial-controls .spatial-key:disabled {opacity:.45;}
+.spatial-controls :is(button,a):focus-visible {outline:2px solid #f8d6aa;outline-offset:-2px;}
+.spatial-controls .icon {width:14px;height:14px;}
+@media (max-width:760px) {
+  body[data-view=room][data-scene-style=live]:has(.room-exhibit .scene:not(.editing)) .room-layout {
+    grid-template-rows:minmax(312px,1fr) auto auto;
+  }
+  body[data-view=room][data-spatial-mode]:not([data-spatial-mode=home]) .room-layout {
+    grid-template-rows:minmax(310px,1fr);
+  }
+  body[data-view=room][data-spatial-mode]:not([data-spatial-mode=home]) :is(.room-controls,.room-index) {display:none;}
+  .spatial-hud {bottom:max(16px,env(safe-area-inset-bottom));padding-inline:6px;gap:7px;}
+  .spatial-controls .spatial-key,.spatial-controls .spatial-index {padding-inline:6px;min-height:44px;}
+  .spatial-controls .icon {display:none;}
+}
+body[data-view=room][data-spatial-mode]:not([data-spatial-mode=home]) {overflow:hidden;}
+body[data-view=room][data-spatial-mode]:not([data-spatial-mode=home]) .room-exhibit {
+  position:fixed;inset:0;grid-area:auto;z-index:3;
+}
+.spatial-hud {position:fixed;z-index:10;}

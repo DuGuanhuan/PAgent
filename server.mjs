@@ -50,6 +50,7 @@ function clientState() {
 }
 const files = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'], '/room.js': ['room.js', 'text/javascript'],
   '/bookshelf.js': ['bookshelf.js', 'text/javascript'],
+  '/immersive-room.js': ['immersive-room.js', 'text/javascript'],
   '/listening-tray.js': ['listening-tray.js', 'text/javascript'],
   '/after-hours.css': ['after-hours.css', 'text/css'],
   '/after-hours-room.webp': ['after-hours-room.webp', 'image/webp'],

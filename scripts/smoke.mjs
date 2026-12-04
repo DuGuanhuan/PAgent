@@ -53,7 +53,7 @@ async function api(path, body) {
 }
 try {
   await start();
-  for (const path of ['/', '/after-hours.css', '/after-hours-room.webp', '/editorial-books.webp', '/editorial-records.webp', '/editorial-films.webp', '/app.js', '/room.js', '/listening-tray.js', '/three.module.js', '/three.core.js', '/dm-sans.woff2', '/instrument.woff2']) {
+  for (const path of ['/', '/after-hours.css', '/after-hours-room.webp', '/editorial-books.webp', '/editorial-records.webp', '/editorial-films.webp', '/app.js', '/room.js', '/immersive-room.js', '/listening-tray.js', '/three.module.js', '/three.core.js', '/dm-sans.woff2', '/instrument.woff2']) {
     const res = await fetch(base + path);
     assert.equal(res.status, 200, path);
     assert.ok((await res.arrayBuffer()).byteLength > 0, path);

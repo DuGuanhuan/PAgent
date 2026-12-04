@@ -516,6 +516,7 @@ class Room {
       }
     }
     this.renderer.shadowMap.needsUpdate=true;
+    if (this.immersion?.draw()) return;
     if (this.focusKey) {
       const camera = this.viewCamera.clone();
       this.frameFurniture(camera,this.furnitureFrame(this.focusKey),1);

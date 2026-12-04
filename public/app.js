@@ -42,8 +42,10 @@ let night = true;
 try { night = localStorage.getItem('habitat:lighting') !== 'day'; } catch {}
 let entering = false;
 let roomApproach;
-let sceneStyle='editorial';
-try { if (localStorage.getItem('habitat:scene-style')==='live') sceneStyle='live'; } catch {}
+let sceneStyle='live';
+try { if (localStorage.getItem('habitat:scene-style')==='editorial') sceneStyle='editorial'; } catch {}
+let immersion;
+let pendingRoomMount;
 const isEditorial=()=>sceneStyle==='editorial' && !draftRoom;
 const plateSpots={
   books:[.399,.363],records:[.835,.479],films:[.610,.461],
@@ -257,9 +259,39 @@ function renderRoom() {
     <div class="room-controls toolbar">
       <button type="button" class="light-switch" data-room="light" aria-pressed="${night}" aria-label="夜间灯光" title="切换昼夜">${icon(night ? 'moon' : 'sun')}<span>${night ? '夜间' : '日间'}</span></button>
       ${controls}
-      ${!draftRoom ? button(editorial ? '实时 3D' : '返回夜归布景','data-room="style" aria-pressed="'+!editorial+'"','scene-style','room') : ''}
+      ${!draftRoom ? button(editorial ? '进入 3D 房间' : '切换静态布景','data-room="style" aria-pressed="'+!editorial+'"','scene-style','room') : ''}
     </div>
+    <section class="spatial-hud" aria-label="空间收藏" hidden></section>
   </div>`;
+}
+
+function presentImmersion(phase,key,asset,position,count,face) {
+  document.body.dataset.spatialMode=phase;
+  const hud=main.querySelector('.spatial-hud');
+  if(!hud)return;
+  const previous=hud.querySelector(':focus')?.dataset.spatial;
+  hud.hidden=phase==='home';
+  if(hud.hidden){hud.innerHTML='';return;}
+  const inspect=phase==='inspect';
+  const stillHere=phase==='browse' || inspect;
+  const shortage=!count;
+  const hint=inspect?'':shortage?'这里还没有收藏':(position+1)+' / '+count;
+  const cue=phase==='return'?'回到房间…':phase==='stowing'?'放回原处…':'';
+  const label=asset?.title || sections[key]?.[0] || '';
+  hud.innerHTML=`<p class="spatial-caption" aria-live="polite"><span>${esc(cue||hint)}</span><strong>${esc(label)}</strong></p>
+    <div class="spatial-controls">
+      ${button(inspect || phase==='stowing'?'放回':'返回房间','data-spatial="back"','spatial-key','arrow-left')}
+      ${stillHere && !shortage ? (inspect ?
+        button(face?'翻到正面':'翻到背面','data-spatial="flip" aria-pressed="'+Boolean(face)+'"','spatial-key') :
+        button('上一件','data-spatial="previous"'+(count<2?' disabled':''),'spatial-key','chevron-left') +
+        button('拿起','data-spatial="inspect"','spatial-key') +
+        button('下一件','data-spatial="next"'+(count<2?' disabled':''),'spatial-key','chevron-right')) : ''}
+      ${phase==='browse' ? `<a class="spatial-index" href="#${esc(key)}">${shortage?'添加收藏':'查看目录'}</a>` : ''}
+    </div>${asset && inspect ? `<span class="sr-only">${esc(face ? (asset.sample?asset.caption:asset.note || '还没有笔记') : asset.creator)}</span>` : ''}`;
+  const restore=hud.querySelector('[data-spatial="'+previous+'"]:not([disabled])') ||
+    (stillHere && hud.querySelector(inspect?'[data-spatial="flip"]':'[data-spatial="inspect"]')) ||
+    hud.querySelector('[data-spatial="back"]');
+  restore?.focus({preventScroll:true});
 }
 
 async function attachRoom(host, focusKey) {
@@ -269,14 +301,33 @@ async function attachRoom(host, focusKey) {
     if (!host.isConnected) return;
     sceneView = mountRoom(host, draftRoom || state.room, state.assets, night, focusKey,
       focusKey ? featuredCover(focusKey) : '');
+    if (page()==='room' && !draftRoom && !focusKey) {
+      const {ImmersiveRoom}=await import('/immersive-room.js');
+      if(!host.isConnected || !sceneView || sceneView.host!==host)return;
+      immersion=new ImmersiveRoom(sceneView,presentImmersion,reducedMotion,key=>{
+        (main.querySelector('[data-furniture="'+key+'"]:not([hidden])') ||
+          main.querySelector('.room-chip[href="#'+key+'"]'))?.focus({preventScroll:true});
+      });
+      sceneView.immersion=immersion;
+    }
   } catch (error) {
     console.warn('3D room unavailable:', error.message);
   }
 }
 async function enterRoomObject(key) {
-  if (!key || draftRoom) return;
+  if (!key || draftRoom || (immersion && immersion.phase!=='home')) return;
   const item=main.querySelector('.furniture[data-furniture="' + key + '"]');
   const scene=item?.closest('.scene');
+  if (scene && !isEditorial() && collections[key] && pendingRoomMount) {
+    await pendingRoomMount;
+    if (!scene.isConnected || (immersion && immersion.phase!=='home')) return;
+  }
+  if (immersion && collections[key] && scene) {
+    let assets=state.assets.filter(asset=>asset.type===collections[key].type)
+      .map(asset=>({...asset,cover:coverSrc(asset.cover)}));
+    if (key==='records' && !assets.length) assets=listeningPicks.map(pick=>({...pick,sample:true}));
+    if (immersion.open(key,assets)) return;
+  }
   if (key === roomApproach?.key) return;
   roomApproach?.abort();
   if (!scene || reducedMotion.matches || !collections[key] || (!sceneView && !scene.classList.contains('editorial-scene'))) {
@@ -1004,6 +1055,10 @@ function render() {
   document.body.dataset.lighting = night ? 'night' : 'day';
   document.body.dataset.sceneStyle = isEditorial() ? 'editorial' : 'live';
   plateResize.disconnect();
+  immersion?.dispose();
+  if (sceneView) sceneView.immersion=null;
+  immersion=undefined;
+  document.body.dataset.spatialMode='home';
   sceneView?.detach();
   sceneView = undefined;
   main.innerHTML = views[key](key);
@@ -1015,6 +1070,7 @@ function render() {
     plateResize.observe(host);
   }
   const roomReady = host && !host.classList.contains('editorial-scene') ? attachRoom(host,collections[key] ? key : undefined) : undefined;
+  pendingRoomMount=roomReady;
   if (key === 'room' && lastRenderedPage && lastRenderedPage !== 'room' && !collections[lastRenderedPage]) host.classList.add('returning');
   lastRenderedPage = key;
   document.title = sections[key][0] + ' · Habitat';
@@ -1414,6 +1470,14 @@ document.addEventListener('click', async event => {
   const element = event.target.closest('button');
   if (!element || !state) return;
   const data = element.dataset;
+  if (data.spatial && immersion) {
+    if(data.spatial==='back') immersion.back();
+    if(data.spatial==='flip') immersion.flip();
+    if(data.spatial==='inspect') immersion.inspect();
+    if(data.spatial==='previous') immersion.step(-1);
+    if(data.spatial==='next') immersion.step(1);
+    return;
+  }
   if ('close' in data) modal.close();
   if ('jumpImport' in data) revealDeskSection('item-douban-import');
   if ('clearResearch' in data) {
@@ -1547,7 +1611,7 @@ function markFurniture(key) {
   }
 }
 main.addEventListener('pointermove', event => {
-  if (draftRoom || entering) return;
+  if (draftRoom || entering || (immersion && immersion.phase!=='home')) return;
   const scene = event.target.closest('.room-exhibit .scene');
   const button = event.target.closest('[data-furniture]');
   const link = event.target.closest('.room-chip');
@@ -1563,6 +1627,10 @@ main.addEventListener('focusout', event => {
 });
 main.addEventListener('click', event => {
   if (draftRoom || !event.target.closest('.room-exhibit .scene') || event.target.closest('button')) return;
+  if (immersion && immersion.phase!=='home') {
+    immersion.pick(event.clientX,event.clientY);
+    return;
+  }
   enterRoomObject(sceneView?.pick(event.clientX,event.clientY));
 });
 
@@ -1913,6 +1981,12 @@ function go() {
   return roomReady;
 }
 document.addEventListener('keydown',event=>{
+  if (immersion && immersion.phase!=='home' && !modal.open) {
+    if(event.key==='Escape'){event.preventDefault();immersion.back();return;}
+    if(immersion.phase==='browse' && ['ArrowLeft','ArrowRight'].includes(event.key)){
+      event.preventDefault();immersion.step(event.key==='ArrowRight'?1:-1);return;
+    }
+  }
   if (event.key==='Escape' && roomApproach) {
     roomApproach.abort();
     event.preventDefault();
@@ -1947,7 +2021,7 @@ window.addEventListener('hashchange', () => {
 });
 window.addEventListener('focus', sync);
 async function sync() {
-  if (loading || syncing || entering || draftRoom || arrangingBooks || modal.open || document.hidden) return;
+  if (loading || syncing || entering || (immersion && immersion.phase!=='home') || draftRoom || arrangingBooks || modal.open || document.hidden) return;
   const editing = () => {
     const focused = main.querySelector('input:focus, textarea:focus, select:focus');
     return focused && !focused.matches('.chat-box [name="message"]');
