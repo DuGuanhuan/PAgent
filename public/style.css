@@ -1445,3 +1445,34 @@ body[data-view=desk] main {max-width:1330px;padding-top:clamp(35px,6vw,96px);}
   .desk-side {order:1;}
   .desk-conversation {order:2;}
 }
+
+/* Editorial sleeves sit in their own tray, outside the personal catalogue. */
+.listening-tray {
+  margin:14px 0 10px;border:1px solid var(--catalogue-seam);border-radius:5px;
+  background:var(--catalogue-well);color:var(--room-ink);
+}
+.listening-tray > summary {
+  display:flex;align-items:center;gap:12px;min-height:46px;padding:0 13px;cursor:pointer;list-style:none;
+}
+.listening-tray > summary::-webkit-details-marker {display:none;}
+.listening-tray > summary > span:first-child {display:inline-flex;align-items:center;gap:8px;font-weight:600;}
+.listening-tray > summary > span:first-child .icon {width:18px;height:18px;color:var(--catalogue-accent);}
+.listening-tray > summary::after {content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1px 1px 0;rotate:45deg;}
+.listening-tray[open] > summary::after {rotate:225deg;}
+.listening-count {margin-left:auto;font-size:12px;color:var(--room-muted);}
+.listening-inner {padding:0 12px 13px;}
+.listening-inner > p {margin:0 0 10px;font-size:13px;color:var(--room-muted);}
+.listening-picks {list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr));gap:8px;}
+.listening-pick {
+  width:100%;height:100%;min-height:60px;padding:7px;display:flex;align-items:center;justify-content:flex-start;gap:8px;
+  text-align:left;border:1px solid var(--catalogue-seam);border-radius:4px;background:var(--catalogue-panel);color:var(--room-ink);
+}
+.listening-pick:hover {border-color:var(--catalogue-accent);background:var(--catalogue-panel);}
+.listening-art {display:block;flex:0 0 35px;aspect-ratio:1;pointer-events:none;}
+.listening-art .object-cover {width:100%;height:100%;box-shadow:2px 2px 0 #0f0d0c;}
+.listening-art .cover-type {font-size:4px;padding:11%;}
+.listening-art .cover-type strong {font-size:6px;}
+.listening-art :is(.cover-meta,.cover-mark,.cover-kicker) {display:none;}
+.listening-meta {display:grid;min-width:0;font-size:12px;line-height:1.25;gap:3px;overflow-wrap:anywhere;}
+.listening-meta > span {color:var(--room-muted);font-size:10px;}
+@media (max-width:540px) { .listening-picks {grid-template-columns:1fr;} }

@@ -1,4 +1,5 @@
 import { arrangeBooks, bookSpan, fitsOnShelf, insertBefore, lastBookRow, shelfSlots } from './bookshelf.js';
+import { listeningPicks, savedListeningPick } from './listening-tray.js';
 
 const main = document.querySelector('#main');
 const nav = document.querySelector('#nav');
@@ -47,6 +48,7 @@ let lastRenderedPage;
 let followupResearchId;
 let focusDeskComposer = false;
 let recordOnDeck;
+let listeningTrayOpen;
 let shelfDrag;
 let suppressShelfClick = false;
 let arrangingBooks = false;
@@ -333,6 +335,20 @@ function renderAssets(key) {
   </div>`;
 }
 
+function renderListeningTray(assets) {
+  const picks = listeningPicks.filter(pick => !savedListeningPick(assets, pick));
+  if (!picks.length) return '';
+  return `<details class="listening-tray"${(listeningTrayOpen ?? !assets.length) ? ' open' : ''}>
+    <summary><span>${icon('records')}待试听</span><span class="listening-count">${picks.length} 张 · 编辑精选</span></summary>
+    <div class="listening-inner"><p>先抽一张翻看。收藏后才会放上你的唱片架。</p>
+      <ul class="listening-picks">${picks.map(pick => `<li><button type="button" class="listening-pick" data-listening-pick="${esc(pick.id)}">
+        <span class="listening-art" aria-hidden="true">${coverArt(pick)}</span>
+        <span class="listening-meta"><strong>${esc(pick.title)}</strong><span>${esc(pick.creator)}</span></span>
+      </button></li>`).join('')}</ul>
+    </div>
+  </details>`;
+}
+
 function renderCollectionBody(key) {
   const { type, word, unit, surface } = collections[key];
   const assets = state.assets.filter(asset => asset.type === type);
@@ -343,9 +359,11 @@ function renderCollectionBody(key) {
   const view = collectionView(type);
   const noun = { book:'本藏书', record:'张唱片', film:'部电影' }[type];
   const title = sections[key][0];
+  const tray = type === 'record' ? renderListeningTray(assets) : '';
   if (!assets.length) {
     const first = { book:'第一本书', record:'第一张唱片', film:'第一部电影' }[type];
     return `<header class="page-head"><h1>${title}</h1></header>
+      ${tray}
       <section class="collection-first">
         <p class="empty-mark" aria-hidden="true">${icon(sections[key][1])}</p>
         <h2>收藏${first}</h2>
@@ -375,6 +393,7 @@ function renderCollectionBody(key) {
   return `<header class="page-head collection-heading"><div>
       <h1>${title}</h1><span class="collection-total"><b>${assets.length}</b> ${noun}</span>
     </div><div class="toolbar">${action('请 AI 收藏','asset','collect',type,'primary')}</div></header>
+    ${tray}
     ${toolbar}
     ${results}`;
 }
@@ -477,14 +496,14 @@ const objectActions = {
   record: ['翻到背面', '看正面', '聆听记录'],
   film: ['插入录像带', '取出录像带', '观影票根']
 };
-function assetDetail(asset, onTable = false) {
+function assetDetail(asset, onTable = false, preview = false) {
   const [openLabel, closeLabel, noteLabel] = objectActions[asset.type];
   const source = /^https:\/\//i.test(asset.metadataSource || '') ? `<a class="button small" target="_blank" rel="noreferrer" href="${esc(asset.metadataSource)}">${icon('external')}资料来源</a>` : '';
   const douban = /^https:\/\//i.test(asset.douban?.url || '') && asset.douban.url !== asset.metadataSource
     ? `<a class="button small" target="_blank" rel="noreferrer" href="${esc(asset.douban.url)}">${icon('external')}豆瓣条目</a>` : '';
   const note = `<div class="artifact-note" tabindex="-1" aria-hidden="true" inert style="--binding:${shelfColor(asset)}">
-    <small>${noteLabel}</small><strong>${esc(asset.title)}</strong>
-    ${asset.note ? `<p>${esc(asset.note)}</p>` : '<p>还没有留下笔记。</p>'}
+    <small>${preview ? '编辑推荐' : noteLabel}</small><strong>${esc(asset.title)}</strong>
+    ${preview ? `<p>${esc(asset.caption)}</p>` : asset.note ? `<p>${esc(asset.note)}</p>` : '<p>还没有留下笔记。</p>'}
   </div>`;
   let stage;
   if (asset.type === 'book') {
@@ -501,20 +520,22 @@ function assetDetail(asset, onTable = false) {
       <div class="inserted-tape" aria-hidden="true"><span class="tape-reels"></span><span class="tape-label" style="--binding:${shelfColor(asset)}">${esc(asset.title)}</span></div>
     </div>${note}`;
   }
-  dialog(asset.title, `<div class="asset-detail ${asset.type}-detail${onTable ? ' placed' : ''}" data-detail-id="${esc(asset.id)}">
+  dialog(asset.title, `<div class="asset-detail ${asset.type}-detail${onTable ? ' placed' : ''}" data-detail-id="${esc(asset.id)}" data-detail-type="${asset.type}">
     <div class="artifact-stage">${stage}</div>
-    <div class="detail-body"><div class="detail-caption">${esc([asset.creator, asset.status, asset.rating ? asset.rating + ' / 5' : ''].filter(Boolean).join('　/　'))}</div>
+    <div class="detail-body"><div class="detail-caption">${esc((preview ? [asset.creator, asset.year, '待试听'] : [asset.creator, asset.status, asset.rating ? asset.rating + ' / 5' : '']).filter(Boolean).join('　/　'))}</div>
     ${asset.note ? `<blockquote class="detail-quote">${esc(asset.note)}</blockquote>` : ''}
     <div class="artifact-actions toolbar">
       ${button(openLabel,'data-artifact-flip aria-pressed="false"','small primary', {book:'open-book',record:'records',film:'films'}[asset.type])}
-      ${asset.type === 'record' ? button(onTable ? '收回封套' : '放上唱机','data-artifact-deck aria-pressed="' + onTable + '"','small','records') : ''}
+      ${preview ? `<a class="button small" target="_blank" rel="noreferrer" href="${esc(asset.listenUrl)}">${icon('external')}去 ${esc(asset.listenService)} 听</a>
+        ${button('收藏上架','data-listening-collect="' + esc(asset.id) + '"','small','plus')}`
+        : asset.type === 'record' ? button(onTable ? '收回封套' : '放上唱机','data-artifact-deck aria-pressed="' + onTable + '"','small','records') : ''}
     </div>
     </div>
-    <details class="asset-info"><summary>收藏信息</summary>
+    ${preview ? '' : `<details class="asset-info"><summary>收藏信息</summary>
       <p class="dim">${esc([asset.creator, asset.category, asset.status, asset.relationship, asset.rating ? asset.rating + ' / 5' : '', asset.pages ? asset.pages + ' 页' : '', asset.douban?.markedAt ? '豆瓣标记于 ' + asset.douban.markedAt : ''].filter(Boolean).join(' · '))}</p>
       ${relatedAssets(asset)}
       <div class="toolbar">${action('编辑','asset','edit',asset.id,'small')} ${action('删除','asset','delete',asset.id,'small danger')} ${source} ${douban}</div>
-    </details>
+    </details>`}
   </div>`);
   modal.querySelector('[data-artifact-flip]').focus();
 }
@@ -1291,6 +1312,10 @@ async function checkModel(element) {
     element.disabled = false;
   }
 }
+main.addEventListener('click', event => {
+  const summary = event.target.closest('.listening-tray > summary');
+  if (summary) listeningTrayOpen = !summary.parentElement.open;
+});
 document.addEventListener('click', async event => {
   const link = event.target.closest('.room-chip, #nav a');
   if (link && page() === 'room' && !draftRoom && collections[link.hash.slice(1)] &&
@@ -1363,10 +1388,30 @@ document.addEventListener('click', async event => {
     const asset = state.assets.find(item => item.id === (data.assetOpen || data.featureOpen));
     if (asset) assetDetail(asset, recordOnDeck === asset.id);
   }
+  if (data.listeningPick) {
+    const pick = listeningPicks.find(item => item.id === data.listeningPick);
+    if (pick) assetDetail(pick, false, true);
+  }
+  if (data.listeningCollect) {
+    const pick = listeningPicks.find(item => item.id === data.listeningCollect);
+    if (!pick) return;
+    element.disabled = true;
+    try {
+      if (await mutate('listening-tray', { action:'collect', pickId:pick.id }, '已收藏《' + pick.title + '》', false)) {
+        const saved = savedListeningPick(state.assets, pick);
+        if (element.isConnected && page() === 'records') {
+          listeningTrayOpen = false;
+          query = category = '';
+          modal.close();
+          render();
+          document.getElementById('item-' + saved?.id)?.focus();
+        }
+      }
+    } finally { element.disabled = false; }
+  }
   if ('artifactFlip' in data) {
     const detail = element.closest('.asset-detail');
-    const asset = state.assets.find(item => item.id === detail.dataset.detailId);
-    setArtifactSide(detail, asset.type, !detail.classList.contains('revealed'));
+    setArtifactSide(detail, detail.dataset.detailType, !detail.classList.contains('revealed'));
   }
   if ('artifactDeck' in data) {
     const detail=element.closest('.asset-detail');

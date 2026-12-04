@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { change, read, now, id, home } from './store.mjs';
+import { listeningPicks, savedListeningPick } from './public/listening-tray.js';
 import { arrangeBooks, fitsOnShelf, insertBefore, lastBookRow } from './public/bookshelf.js';
 import { assetStatuses, clean, requireThat, saveAsset, saveMind, deleteAsset, candidate, notify, answer, assetEvidence } from './domain.mjs';
 
@@ -49,6 +50,7 @@ function clientState() {
 }
 const files = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'], '/room.js': ['room.js', 'text/javascript'],
   '/bookshelf.js': ['bookshelf.js', 'text/javascript'],
+  '/listening-tray.js': ['listening-tray.js', 'text/javascript'],
   '/instrument.woff2': ['../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2', 'font/woff2'],
   '/dm-sans.woff2': ['../node_modules/@fontsource/dm-sans/files/dm-sans-latin-400-normal.woff2', 'font/woff2'],
   '/three.module.js': ['../node_modules/three/build/three.module.js', 'text/javascript'],
@@ -243,6 +245,13 @@ const actions = {
   '/api/research': (state, body) => changeResearch(state, body, researchConfigured),
   '/api/room': room, '/api/bookshelf': moveBook,
   '/api/assets': (state, body) => body.action === 'delete' ? deleteAsset(state, body.id) : saveAsset(state, body),
+  '/api/listening-tray': (state, body) => {
+    const pick = listeningPicks.find(item => item.id === body.pickId);
+    requireThat(body.action === 'collect' && pick, '找不到这张待试听唱片');
+    if (savedListeningPick(state.assets, pick)) return;
+    const { type, title, creator, category, metadataSource } = pick;
+    saveAsset(state, { type, title, creator, category, metadataSource }, '试听推荐');
+  },
   '/api/mind': saveMind, '/api/tasks': task, '/api/inbox': inbox,
   '/api/settings': (state, body) => {
     const interval = Number(body.interval);
